@@ -5,7 +5,7 @@ require_once('stockdataarray.php');
 #require_once('tutorial/iprules.php');
 
 // 电报公共模板, 返回输入信息
-const TG_DEBUG_VER = '版本066';
+const TG_DEBUG_VER = '版本067';
 const BOT_EOL = "\r\n";
 const MAX_BOT_MSG_LEN = 2048;
 
@@ -38,6 +38,7 @@ function _inBlackList($strIp)
 	return false;
 }
 
+/*
 function _allowTest()
 {
 	$ymd = GetNowYMD();
@@ -49,6 +50,7 @@ function _allowTest()
 	}
 	return true;
 }
+*/
 
 class TelegramCallback
 {
@@ -110,7 +112,8 @@ class TelegramCallback
 				{
 					$str = "$strIp API访问太频繁".CONTACT_EMAIL;
 				}
-				else if (_allowTest() || $strToken == WECHAT_QMT_KEY)
+				// else if (_allowTest() || $strToken == WECHAT_QMT_KEY)
+				else if ($strToken == WECHAT_QMT_KEY)
 				{
 					$str = GetStockDataArray($strText);
 				}

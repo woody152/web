@@ -101,11 +101,11 @@ class Account
 
 	private function _allowCrawler($ymd, $tick_sql, $strIp)
 	{
-		if ($ymd->IsWeekDay())
+		/*if ($ymd->IsWeekDay())
 		{
 			$iHourMinute = $ymd->GetHourMinute();
 			if ($iHourMinute > 900 && $iHourMinute < 1610)	return false;
-		}
+		}*/
 	    if ($iTick = $tick_sql->ReadInt($strIp))
 	    {
 			if ($ymd->GetTick() - $iTick < SECONDS_IN_DAY/2)	return false;

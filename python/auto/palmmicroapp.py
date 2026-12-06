@@ -1,14 +1,24 @@
 import dtale
 import pandas as pd
+import requests
 import threading
 import time
 import tkinter as tk
 
 from tkinter import ttk, PhotoImage
 
-from palmmicrostock import PalmmicroStock, SinaStock, TdxStock, IbkrStock
+from palmmicrostock import PalmmicroTask, PalmmicroStock, SinaStock, TdxStock, IbkrStock
 from palmmicroapi import PalmmicroAPI, PalmmicroDataFrame
 #from palmmicrosocket import PalmmicroSocket
+
+def IsChinaMarketOpen():
+	iTime = PalmmicroStock.GetExchangeTime('SZSE')
+	if iTime >= 915 and iTime < 1130:
+		return True
+	elif iTime >= 1300 and iTime < 1500:
+		return True
+	#return False
+	return True
 
 class PalmmicroApp:
 	def __init__(self, root):
@@ -17,8 +27,10 @@ class PalmmicroApp:
 		self.running = True
 		
 		# 软件版本号
-		self.version = '0.83'
-		
+		self.version = '0.84'
+
+		self.TelegramInit()
+
 		# 创建DataFrame
 		self.df = self.create_dataframe()
 		if self.df is not None:
@@ -208,7 +220,10 @@ class PalmmicroApp:
 					strMktType = stock.GetPeerType(strType)
 					for mkt_stock in arMktList:
 						if stock.IsUpdated(strType) or mkt_stock.IsUpdated(strMktType):
-							bChanged |= self.pdf.ProcessPriceAndSize(stock, mkt_stock, strType, self.arSinaStock.get('CNY'), arMktList)
+							if self.pdf.ProcessPriceAndSize(stock, mkt_stock, strType, self.arSinaStock.get('CNY'), arMktList):
+								bChanged = True
+								if self.bTelegram:
+									self.TelegramUpdateData(stock, mkt_stock, strType, strMktType)
 					stock.SetUpdated(strType, False)
 			for strMktType in PalmmicroStock.GetTypeList():
 				for mkt_stock in arMktList:
@@ -256,3 +271,102 @@ class PalmmicroApp:
 		if hasattr(self, 'tree'):
 			for item in self.tree.get_children():
 				self.tree.delete(item)
+
+	def TelegramInit(self):
+		if IsChinaMarketOpen() == False:
+			self.bTelegram = False
+			return
+		try:
+			from _tgprivate import WECHAT_KEY	# type: ignore
+			from _tgprivate import arSymbolKey	# type: ignore
+			self.arSendMsg = {}
+			self.arSendMsg['telegram'] = self.GetSendMsgArray('telegram', WECHAT_KEY)
+			for strSymbol, strKey in arSymbolKey.items():
+				self.arSendMsg[strSymbol] = self.GetSendMsgArray(strSymbol, strKey)
+			self.FENCE = ' | '
+			self.bTelegram = True
+		except (ImportError):
+			# _tgprivate模块不存在
+			self.bTelegram = False
+
+	def GetSendMsgArray(self, group, strKey):
+		ar = {'key': strKey,
+        	  'last': '',
+          	  'msg': {}
+    		 }
+		task = PalmmicroTask(group + 'Msg', self.SendGroupMsg, 4, (group, ))
+		task.start(2)
+		return ar
+
+	def SendGroupMsg(self, group):
+		ar = self.arSendMsg[group]
+		arMsg = ar['msg']
+		if len(arMsg) == 0:
+			return
+		strTime = self.pdf.GetBeijingTime() + self.FENCE
+		iTotal = len(strTime.encode('utf-8'))
+		strAll = ''
+		arAll = []
+		for strMsg in arMsg.values():
+			iLen = len(strMsg.encode('utf-8'))
+			if iTotal + iLen > 2046:
+				print('too many message in group: ', group)
+				break
+			elif strMsg not in arAll:
+				arAll.append(strMsg)
+				strAll += strMsg + '\n\n'
+				iTotal += iLen + 2
+		arMsg.clear()
+		strMsg = strAll[:-2]
+		if strMsg != ar['last']:
+			ar['last'] = strMsg
+			self.SendWechatMsg(strTime + strMsg, ar['key'])
+			"""
+			if group == 'telegram':
+			self.api.SendMsg(strMsg[:20], TG_TOKEN)
+			"""
+
+	@staticmethod
+	def SendWechatMsg(strMsg, strKey, strType = 'text'):
+		url = 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=' + strKey
+		arWechatMsg = {'msgtype': strType,  
+					   strType: {'content': strMsg}
+					  }
+		try:
+			response = requests.post(url, json=arWechatMsg, headers={'Content-Type': 'application/json'})
+			response.raise_for_status()  # Raise an exception for HTTP errors
+			if response.status_code == 200:
+				...
+				#response_data = response.json()  # Parse the JSON response data
+				#print('Response data:', response_data)
+			else:
+				print('Failed to send POST request. Status code:', response.status_code)
+		except requests.exceptions.RequestException as e:
+			print('SendWechatMsg Error occurred:', e)
+
+	def TelegramUpdateData(self, stock, mkt_stock, strType, strMktType):
+		strMktSymbol = mkt_stock.GetSymbol()
+		strSymbol = stock.GetSymbol()
+		strMsgType = strSymbol + strMktSymbol + strType
+		ar = self.pdf.GetData(strSymbol, strMktSymbol, strType)
+		fRatio = ar['Percent']
+		strDebug = str(round(fRatio * 100.0, 2)) + '%'
+		iSize = ar['SymbolSize']
+		strDebug += self.FENCE + stock.GetTypeDisplay(strMktType) + ' ' + self.pdf.CombineSizeAndPrice(strSymbol, stock, iSize, strType)
+		iMktSize = ar['HedgeSize']
+		strDebug += self.FENCE + mkt_stock.GetTypeDisplay(strType) + ' ' + self.pdf.CombineSizeAndPrice(strMktSymbol, mkt_stock, iMktSize, strMktType)
+		if ar['Note'] != '':
+			strDebug += self.FENCE + ar['Note']
+		if (fRatio < -0.001 and strType == 'SELL') or (fRatio > 0.001 and strType == 'BUY'):
+			print(f"{strDebug}{self.FENCE}对冲值:{iSize / iMktSize:.0f}")
+		if iMktSize >= 100 and ((fRatio < -0.01 and strType == 'SELL') or (fRatio > 0.005 and strType == 'BUY')):
+			self._postMsg(strDebug, strMsgType)
+		if strSymbol in self.arSendMsg:
+			self._postMsg(strDebug, strMsgType, strSymbol)		
+
+	def _postMsg(self, strMsg, strType, group = 'telegram'):
+		arMsg = self.arSendMsg[group].get('msg', {})
+		if group == 'telegram':
+			arMsg[strType] = strMsg
+		elif group in self.arSendMsg:
+			arMsg[strType] = strMsg.replace(' ' + group, '')
