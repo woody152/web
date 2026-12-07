@@ -9,7 +9,7 @@ from tkinter import ttk, PhotoImage
 
 from palmmicrostock import PalmmicroTask, PalmmicroStock, SinaStock, TdxStock, IbkrStock
 from palmmicroapi import PalmmicroAPI, PalmmicroDataFrame
-#from palmmicrosocket import PalmmicroSocket
+from palmmicrosocket import PalmmicroSocket
 
 def IsChinaMarketOpen():
 	iTime = PalmmicroStock.GetExchangeTime('SZSE')
@@ -17,8 +17,8 @@ def IsChinaMarketOpen():
 		return True
 	elif iTime >= 1300 and iTime < 1500:
 		return True
-	#return False
-	return True
+	return False
+	#return True
 
 class PalmmicroApp:
 	def __init__(self, root):
@@ -27,7 +27,11 @@ class PalmmicroApp:
 		self.running = True
 		
 		# 软件版本号
-		self.version = '0.84'
+		self.version = '0.85'
+
+		# bRender设置True的时候把DataFrame数据发送到公网
+		#self.bRender = True
+		self.bRender = False
 
 		self.TelegramInit()
 
@@ -38,9 +42,9 @@ class PalmmicroApp:
 			self.update_thread = threading.Thread(target = self.update_data_loop, daemon = True, name = f"{self.__class__.__name__}-{self.version}")
 			self.update_thread.start()
 
-			#查找并且打开self.sender的注释语句把DataFrame数据发送到公网, 后面还有一个self.sender.stop()
-			#self.sender = PalmmicroSocket("wss://palmmicro.onrender.com/ws", self.get_current_data)
-			#self.sender.start()
+			if self.bRender:
+				self.sender = PalmmicroSocket("wss://palmmicro.onrender.com/ws", self.get_current_data)
+				self.sender.start()
 						
 			# 绑定窗口关闭事件
 			root.protocol('WM_DELETE_WINDOW', self.on_closing)
@@ -258,7 +262,8 @@ class PalmmicroApp:
 	def cleanup_resources(self):
 		# 在这里可以添加需要释放的资源例如：关闭数据库连接、保存配置文件、释放大对象等
 		TdxStock.TqDebug('释放资源...')
-		#self.sender.stop()
+		if self.bRender:
+			self.sender.stop()
 		IbkrStock.FreeAPI()
 		SinaStock.TaskFree()
 		#TdxStock.TqFree()

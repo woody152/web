@@ -83,14 +83,14 @@ class PalmmicroSocket:
 						try:
 							await ping_task
 						except asyncio.CancelledError:
-							pass
+							...
 					
 					# 关闭连接
 					if self.websocket:
 						try:
 							await self.websocket.close()
 						except:
-							pass
+							...
 						self.websocket = None
 					
 			except Exception as e:
@@ -116,7 +116,7 @@ class PalmmicroSocket:
 				except Exception:
 					break
 		except asyncio.CancelledError:
-			pass
+			...
 	
 	async def _send_data(self, df: pd.DataFrame):
 		"""发送DataFrame数据"""

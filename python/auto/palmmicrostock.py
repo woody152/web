@@ -84,7 +84,7 @@ class PalmmicroTask:
 				try:
 					self.scheduler.cancel(self.event_id)
 				except ValueError:
-					pass  # 事件可能已经执行了
+					...  # 事件可能已经执行了
 			print(f"任务 '{self.name}' 已停止")
 		
 		if wait and self.thread and self.thread.is_alive():
@@ -566,7 +566,8 @@ class PalmmicroWrapper(EWrapper):
 				prefix = strSymbol
 				combined = strSymbol
 				contract.secType = 'STK'
-				contract.exchange = self.GetStockContractExchange()
+				contract.exchange = 'SMART'
+				#contract.exchange = self.GetStockContractExchange()
 			contract.symbol = prefix
 			contract.currency = 'USD'
 			self.arContract[combined] = contract
@@ -582,6 +583,31 @@ class PalmmicroWrapper(EWrapper):
 
 	def connectionClosed(self):
 		TdxStock.TqDebug('IB连接已关闭')
+
+	def tickGenericProtoBuf(self, tickGenericProto):
+		...  # 屏蔽底层调试输出
+
+	def tickReqParamsProtoBuf(self, tickReqParamsProto):
+		...  # 屏蔽底层调试输出		
+
+	def tickPriceProtoBuf(self, tickPriceProto):
+		...  # 静默忽略底层 Protobuf 消息		
+
+	def tickSizeProtoBuf(self, tickSizeProto):
+		...  # 静默忽略底层 Protobuf 消息
+    
+	def tickStringProtoBuf(self, tickStringProto):
+		...
+
+	def tickGeneric(self, reqId, tickType, value):
+		# 按 tickType 过滤你关心的字段，例如：
+		# 46 = Shortable, 49 = Halted, 23 = OptionHistoricalVol
+		#print(f"Generic Tick - ReqId: {reqId}, Type: {tickType}, Value: {value}")
+		...
+
+	def tickReqParams(self, tickerId: int, minTick: float, bboExchange: str, snapshotPermissions: int):
+		# 如果需要解析交易所代码，可以保存 bboExchange，后续配合 reqSmartComponents 使用
+		...		
 
 	def tickPrice(self, reqId, tickType, price, attrib):
 		if price > 0.0:
@@ -639,9 +665,14 @@ class PalmmicroWrapper(EWrapper):
 	@staticmethod
 	def GetStockContractExchange():
 		iTime = PalmmicroStock.GetExchangeTime()
+		if iTime >= 2000 and iTime < 2100:
+			return 'EARLY'
+		return 'SMART'
+		"""
 		if iTime >= 350 and iTime < 2000:
 			return 'SMART'
 		return 'OVERNIGHT'
+		"""
 
 class IbkrStock(PalmmicroStock):
 	def __init__(self, strName):
