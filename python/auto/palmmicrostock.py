@@ -577,7 +577,7 @@ class PalmmicroWrapper(EWrapper):
 			self.arStock[self.iRequestId] = IbkrStock(combined)
 
 	def error(self, reqId, errorCode, errorString, *args):
-		print('Error:', reqId, errorCode, errorString)
+		#print('Error:', reqId, errorCode, errorString)
 		if args:
 			TdxStock.TqDebug(args[0])
 
@@ -598,6 +598,12 @@ class PalmmicroWrapper(EWrapper):
     
 	def tickStringProtoBuf(self, tickStringProto):
 		...
+
+	def updateMarketDataTypeProtoBuf(self, marketDataTypeProto):
+		stock = self.arStock[marketDataTypeProto.reqId]
+		if marketDataTypeProto.marketDataType != 1:
+			# 1 = 实时, 2 = 冻结, 3 = 延迟, 4 = 延迟冻结
+			print(stock.GetName(), marketDataTypeProto.marketDataType)
 
 	def tickGeneric(self, reqId, tickType, value):
 		# 按 tickType 过滤你关心的字段，例如：
