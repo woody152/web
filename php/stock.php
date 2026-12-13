@@ -423,6 +423,7 @@ function GetLeverageHedgeSymbol($strSymbol)
 {
 	if (in_arraySpyQdii($strSymbol))	return 'SPY';
 	if (in_arrayQqqQdii($strSymbol))	return 'QQQ';
+	if ($strSymbol == 'SH513400')		return 'DIA';
     return false;
 }
 

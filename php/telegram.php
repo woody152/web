@@ -5,7 +5,7 @@ require_once('stockdataarray.php');
 #require_once('tutorial/iprules.php');
 
 // 电报公共模板, 返回输入信息
-const TG_DEBUG_VER = '版本067';
+const TG_DEBUG_VER = '版本069';
 const BOT_EOL = "\r\n";
 const MAX_BOT_MSG_LEN = 2048;
 
@@ -28,6 +28,8 @@ function _inBlackList($strIp)
 		   '81.31.232.152',
 		   '101.42.2.4', 
 		   '113.80.26.202',
+		   '116.169.0.193',
+		   '116.169.7.249',
 		   '183.250.189.231',
 		   '203.10.99.42'];
 	if (in_array($strIp, $ar))	return true;

@@ -63,7 +63,7 @@ class MyEWrapper(EWrapper):
         self.strNextFuture = '202703'
         self.arOrder = {}
         self.arOrder['SPY'] = GetOrderArray()
-        self.arOrder['KWEB'] = GetOrderArray([18.65, 19.62, 21.47, 21.67, 22.30, 24.97, 29.59, 30.40, 42.15], 200, 1, -1)
+        self.arOrder['KWEB'] = GetOrderArray([18.65, 19.61, 20.49, 21.62, 21.67, 21.71, 22.85, 22.99, 24.63, 29.65, 30.40, 42.15], 200, 2, -1)
         if IsChinaMarketOpen():
             #self.arOrder['KWEB'] = GetOrderArray()
             self.arOrder['GLD'] = GetOrderArray()
@@ -82,10 +82,10 @@ class MyEWrapper(EWrapper):
             self.arOrder['MCL202701'] = GetOrderArray()
             self.arOrder['MGC202702'] = GetOrderArray()
         else:
-            self.arOrder['TLT'] = GetOrderArray([77.03, 78.35, 80.18, 80.44, 80.81, 82.53, 83.45, 88.11], 100, 1, -1)
-            self.arOrder['SPX'] = GetOrderArray([5771.31, 6867.47, 7309.34, 7360.33, 7403.81, 7853.20, 8073.44, 8178.86])
-            self.arOrder['MES' + self.strCurFuture] = AdjustOrderArray(self.arOrder['SPX'], 1.0013, 2, 4)
-            self.arOrder['MES' + self.strNextFuture] = AdjustOrderArray(self.arOrder['SPX'], 1.0105, -1, -1)
+            self.arOrder['TLT'] = GetOrderArray([77.05, 78.52, 80.45, 80.54, 80.91, 82.39, 83.31, 88.11], 100, 1, -1)
+            self.arOrder['SPX'] = GetOrderArray([5706.06, 6901.40, 7187.24, 7262.39, 7286.60, 7623.38, 8213.94, 8362.27])
+            self.arOrder['MES' + self.strCurFuture] = AdjustOrderArray(self.arOrder['SPX'], 1.0006, 2, -1)
+            self.arOrder['MES' + self.strNextFuture] = AdjustOrderArray(self.arOrder['SPX'], 1.0096, -1, 3)
             
     def nextValidId(self, orderId: int):
         self.client.StartStreaming(orderId)
@@ -115,8 +115,8 @@ class MyEWrapper(EWrapper):
 
     def __get_sell_symbol(self, strSymbol):
         if strSymbol.startswith('MES'):
-            #return 'MES' + self.strNextFuture
-            return 'MES' + self.strCurFuture
+            return 'MES' + self.strNextFuture
+            #return 'MES' + self.strCurFuture
         else:
             return strSymbol
 

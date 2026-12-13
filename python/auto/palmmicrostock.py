@@ -372,7 +372,8 @@ class SinaStock(PalmmicroStock):
 		#print(PalmmicroTask.GetThreadsDataFrame())
 
 	@classmethod
-	def TaskInit(cls, strSymbols: str = 'fx_susdcny,nf_AG0,nf_M0', interval: int = 19):
+	def TaskInit(cls, strSymbols: str = 'fx_susdcny', interval: int = 19):
+		strSymbols += ',' + ','.join(cls.GetFutureSymbols())
 		cls.task = PalmmicroTask(cls.__name__, cls.TaskLoop, interval, (strSymbols, ))
 		cls.task.start()
 		return cls.arStock
@@ -380,6 +381,11 @@ class SinaStock(PalmmicroStock):
 	@classmethod
 	def TaskFree(cls):
 		cls.task.stop()
+
+	@classmethod
+	def GetFutureSymbols(cls):
+		return ['nf_AG0', 'nf_M0']
+
 
 class TdxStock(PalmmicroStock):
 	arStock = {}
@@ -517,16 +523,16 @@ class TdxStock(PalmmicroStock):
 		"""
 
 class PalmmicroWrapper(EWrapper):
-	def __init__(self, client, arMapping = None):
+	def __init__(self, client, arSymbol = None, arGridSymbol = []):
 		self.client = client
-		if arMapping is not None:
-			self.arSymbols = list(set(s for sublist in arMapping.values() for s in sublist))
-			if 'nf_AG0' in self.arSymbols:
-				self.arSymbols.remove('nf_AG0')
-			if 'nf_M0' in self.arSymbols:
-				self.arSymbols.remove('nf_M0')
-			TdxStock.TqDebug(','.join(self.arSymbols))
+		if arSymbol is not None:
+			self.arSymbol = arSymbol
+			self.arGridSymbol = arGridSymbol
+			for strSymbol in arGridSymbol:
+				if strSymbol not in self.arSymbol:
+					self.arSymbol.append(strSymbol)
 			self.arStock = {}
+			self.arGridStock = {}
 
 	arFutureDict = {'hf_CL': 'MCL202701',
 					'hf_GC': 'MGC202702',
@@ -550,7 +556,7 @@ class PalmmicroWrapper(EWrapper):
 		self.iOrderId = orderId
 		self.iRequestId = 0
 		self.arContract = {}
-		for strSymbol in self.arSymbols:
+		for strSymbol in self.arSymbol:
 			contract = Contract()
 			if PalmmicroStock.IsFutureSymbol(strSymbol):
 				prefix, date, combined = self.GetFutureSymbol(strSymbol)
@@ -575,6 +581,8 @@ class PalmmicroWrapper(EWrapper):
 			#self.client.reqMktData(self.iRequestId, contract, '233', False, False, [])
 			self.client.reqMktData(self.iRequestId, contract, '', False, False, [])
 			self.arStock[self.iRequestId] = IbkrStock(combined)
+			if strSymbol in self.arGridSymbol:
+				self.arGridStock[self.iRequestId] = IbkrStock(combined)
 
 	def error(self, reqId, errorCode, errorString, *args):
 		#print('Error:', reqId, errorCode, errorString)
@@ -615,29 +623,33 @@ class PalmmicroWrapper(EWrapper):
 		# 如果需要解析交易所代码，可以保存 bboExchange，后续配合 reqSmartComponents 使用
 		...		
 
+	def _setPrice(self, reqId, price, strType: str = 'LAST'):
+		self.arStock[reqId].SetPrice(price, strType)
+		grid_stock = self.arGridStock.get(reqId)
+		if grid_stock is not None:
+			grid_stock.SetPrice(price, strType)
+		
 	def tickPrice(self, reqId, tickType, price, attrib):
 		if price > 0.0:
-			stock = self.arStock[reqId]
 			if tickType == 1:  # Bid price
-				stock.SetPrice(price, 'BUY')
+				self._setPrice(reqId, price, 'BUY')
 			elif tickType == 2:  # Ask price
-				stock.SetPrice(price, 'SELL')
+				self._setPrice(reqId, price, 'SELL')
 			elif tickType == 4: # Last price
-				stock.SetPrice(price)
-			else:
-				...
-				#print(stock.GetName(), price, tickType)
+				self._setPrice(reqId, price)
+
+	def _setSize(self, reqId, size, strType: str):
+		iSize = int(size)
+		self.arStock[reqId].SetSize(iSize, strType)
+		grid_stock = self.arGridStock.get(reqId)
+		if grid_stock is not None:
+			grid_stock.SetSize(iSize, strType)
 
 	def tickSize(self, reqId, tickType, size):
-		stock = self.arStock[reqId]
-		iSize = int(size)
 		if tickType == 0:  # Bid size
-			stock.SetSize(iSize, 'BUY')
+			self._setSize(reqId, size, 'BUY')
 		elif tickType == 3:  # Ask size
-			stock.SetSize(iSize, 'SELL')
-		else:
-			...
-			#print(stock.GetName(), iSize, tickType)
+			self._setSize(reqId, size, 'SELL')
 
 	def tickString(self, reqId, tickType, value):
 		stock = self.arStock[reqId]
@@ -667,6 +679,9 @@ class PalmmicroWrapper(EWrapper):
 
 	def GetStocks(self):
 		return self.arStock
+
+	def GetGridStocks(self):
+		return self.arGridStock
 
 	@staticmethod
 	def GetStockContractExchange():
@@ -699,9 +714,13 @@ class IbkrStock(PalmmicroStock):
 		return {self.GetName(): fPrice}
 
 	@classmethod
-	def InitAPI(cls, arMapping: Dict[str, List[str]], port = 7497, id = 2):	# arMapping from PalmmicroAPI.GetMapping(), usually id 0 for master API, 1 for excel
+	def GetGridStock(cls):
+		return cls.client.wrapper.GetGridStocks()
+
+	@classmethod
+	def InitAPI(cls, arSymbol, arGridSymbol, port = 7497, id = 2):	# arMapping from PalmmicroAPI.GetMapping(), usually id 0 for master API, 1 for excel
 		cls.client = EClient(PalmmicroWrapper(None))
-		cls.client.wrapper = PalmmicroWrapper(cls.client, arMapping)
+		cls.client.wrapper = PalmmicroWrapper(cls.client, arSymbol, arGridSymbol)
 		cls.client.connect('127.0.0.1', port, clientId = id)
 		cls.ib_thread = threading.Thread(target = cls.client.run, daemon = True, name = f"{cls.__name__}-{port}-{id}")
 		cls.ib_thread.start()
