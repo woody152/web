@@ -63,7 +63,7 @@ class MyEWrapper(EWrapper):
         self.strNextFuture = '202703'
         self.arOrder = {}
         self.arOrder['SPY'] = GetOrderArray()
-        self.arOrder['KWEB'] = GetOrderArray([18.65, 19.61, 20.49, 21.62, 21.67, 21.71, 22.85, 22.99, 24.63, 29.65, 30.40, 42.15], 200, 2, -1)
+        #self.arOrder['KWEB'] = GetOrderArray([18.65, 19.61, 20.49, 21.62, 21.67, 21.71, 22.85, 22.99, 24.63, 29.65, 30.40, 42.15], 200, 2, -1)
         if IsChinaMarketOpen():
             #self.arOrder['KWEB'] = GetOrderArray()
             self.arOrder['GLD'] = GetOrderArray()
@@ -82,10 +82,10 @@ class MyEWrapper(EWrapper):
             self.arOrder['MCL202701'] = GetOrderArray()
             self.arOrder['MGC202702'] = GetOrderArray()
         else:
-            self.arOrder['TLT'] = GetOrderArray([77.05, 78.52, 80.45, 80.54, 80.91, 82.39, 83.31, 88.11], 100, 1, -1)
-            self.arOrder['SPX'] = GetOrderArray([5706.06, 6901.40, 7187.24, 7262.39, 7286.60, 7623.38, 8213.94, 8362.27])
+            #self.arOrder['TLT'] = GetOrderArray([77.05, 78.52, 80.45, 80.54, 80.91, 82.39, 83.31, 88.11], 100, 1, -1)
+            self.arOrder['SPX'] = GetOrderArray([5771.31, 6877.10, 7123.60, 7242.92, 7244.34, 7608.74, 8124.90, 8178.86])
             self.arOrder['MES' + self.strCurFuture] = AdjustOrderArray(self.arOrder['SPX'], 1.0006, 2, -1)
-            self.arOrder['MES' + self.strNextFuture] = AdjustOrderArray(self.arOrder['SPX'], 1.0096, -1, 3)
+            self.arOrder['MES' + self.strNextFuture] = AdjustOrderArray(self.arOrder['SPX'], 1.0096, -1, 5)
             
     def nextValidId(self, orderId: int):
         self.client.StartStreaming(orderId)
