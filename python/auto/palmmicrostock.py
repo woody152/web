@@ -11,9 +11,10 @@ import threading
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from ibapi.client import EClient
-from ibapi.wrapper import EWrapper
 from ibapi.contract import Contract
+from ibapi.client import EClient
+from ibapi.order import Order
+from ibapi.wrapper import EWrapper
 
 from typing import Any, Callable, Dict, List, Optional
 
@@ -135,8 +136,10 @@ class PalmmicroStock:
 					  'VWAP_price': None,
 					  'BUY_price': None,
 					  'SELL_price': None,
+					  'LAST_size': 1,
 					  'BUY_size': None,
 					  'SELL_size': None,
+					  'LAST_updated': False,
 					  'BUY_updated': False,
 					  'SELL_updated': False
 					 }
@@ -206,7 +209,8 @@ class PalmmicroStock:
 		return False
 
 	def SetUpdated(self, strType: str, bStatus: bool = True):
-		if strType in self.GetTypeList():
+		#if strType in self.GetTypeList():
+		if strType != 'VWAP':
 			self.set_value(strType + '_updated', bStatus)
 		
 	def SetPrice(self, fPrice: float, strType: str = 'LAST') -> None:
@@ -493,11 +497,12 @@ class TdxStock(PalmmicroStock):
 
 	@classmethod
 	def TqDebug(cls, strDebug: str) -> None:
-		try:
-			if cls.tq is not None:
+		if cls.tq is not None:
+			try:
 				cls.tq.send_message(strDebug)
-		except Exception as e:
-			print(f"TqDebug异常: {e}")
+			except Exception as e:
+				print(f"TqDebug异常: {e}")
+				cls.tq.reinitialize()
 
 	"""
 	@classmethod
@@ -523,10 +528,21 @@ class TdxStock(PalmmicroStock):
 		"""
 
 class PalmmicroWrapper(EWrapper):
+	FUT_DICT = {'hf_CL': 'MCL202701',
+				'hf_ES': 'MES202703',
+				'hf_GC': 'MGC202702',
+				'hf_NQ': 'MNQ202703'
+			   }
+
 	def __init__(self, client, arSymbol = None, arGridSymbol = []):
 		self.client = client
+		self.arSymbol = []
 		if arSymbol is not None:
-			self.arSymbol = arSymbol
+			for strSymbol in arSymbol:
+				if PalmmicroStock.IsFutureSymbol(strSymbol):
+					self.arSymbol.append(self.FUT_DICT[strSymbol])
+				else:
+					self.arSymbol.append(strSymbol)
 			self.arGridSymbol = arGridSymbol
 			for strSymbol in arGridSymbol:
 				if strSymbol not in self.arSymbol:
@@ -534,23 +550,11 @@ class PalmmicroWrapper(EWrapper):
 			self.arStock = {}
 			self.arGridStock = {}
 
-	arFutureDict = {'hf_CL': 'MCL202701',
-					'hf_GC': 'MGC202702',
-					'hf_ES': 'MES202612',
-					'hf_NQ': 'MNQ202612'
-				   }
-
 	@classmethod
 	def GetSymbolDisplay(cls, strSymbol):
 		if PalmmicroStock.IsFutureSymbol(strSymbol):
-			return cls.arFutureDict[strSymbol]
+			return cls.FUT_DICT[strSymbol]
 		return strSymbol
-	
-	@classmethod
-	def GetFutureSymbol(cls, strSymbol):
-		combined = cls.arFutureDict[strSymbol]
-		prefix, date = re.match(r'([A-Za-z]+)(\d+)', combined).groups()	# type: ignore
-		return prefix, date, combined
 
 	def nextValidId(self, orderId: int):
 		self.iOrderId = orderId
@@ -558,31 +562,34 @@ class PalmmicroWrapper(EWrapper):
 		self.arContract = {}
 		for strSymbol in self.arSymbol:
 			contract = Contract()
-			if PalmmicroStock.IsFutureSymbol(strSymbol):
-				prefix, date, combined = self.GetFutureSymbol(strSymbol)
+			m = re.match(r'([A-Za-z]+)(\d+)', strSymbol)
+			if m is not None:
+				strPrefix, strDate = m.groups()
 				contract.secType = 'FUT'
-				if strSymbol == 'hf_CL':
+				if strPrefix == 'MCL':
 					contract.exchange = 'NYMEX'
-				elif strSymbol == 'hf_GC':
+				elif strPrefix == 'MGC':
 					contract.exchange = 'COMEX'
-				elif strSymbol == 'hf_ES' or strSymbol == 'hf_NQ':
+				elif strPrefix == 'MES' or strPrefix == 'MNQ':
 					contract.exchange = 'CME'
-				contract.lastTradeDateOrContractMonth = date
+				contract.lastTradeDateOrContractMonth = strDate
 			else:
-				prefix = strSymbol
-				combined = strSymbol
-				contract.secType = 'STK'
-				contract.exchange = 'SMART'
-				#contract.exchange = self.GetStockContractExchange()
-			contract.symbol = prefix
+				strPrefix = strSymbol
+				if strSymbol == 'SPX':
+					contract.secType = 'IND'
+					contract.exchange = 'CBOE'
+				else:
+					contract.secType = 'STK'
+					contract.exchange = 'SMART'
+			contract.symbol = strPrefix
 			contract.currency = 'USD'
-			self.arContract[combined] = contract
+			self.arContract[strSymbol] = contract
 			self.iRequestId += 1
 			#self.client.reqMktData(self.iRequestId, contract, '233', False, False, [])
 			self.client.reqMktData(self.iRequestId, contract, '', False, False, [])
-			self.arStock[self.iRequestId] = IbkrStock(combined)
+			self.arStock[self.iRequestId] = IbkrStock(strSymbol)
 			if strSymbol in self.arGridSymbol:
-				self.arGridStock[self.iRequestId] = IbkrStock(combined)
+				self.arGridStock[self.iRequestId] = IbkrStock(strSymbol)
 
 	def error(self, reqId, errorCode, errorString, *args):
 		#print('Error:', reqId, errorCode, errorString)
@@ -683,6 +690,22 @@ class PalmmicroWrapper(EWrapper):
 	def GetGridStocks(self):
 		return self.arGridStock
 
+	def CallPlaceOrder(self, strSymbol, fPrice, iSize, strAction, iOrderId = -1):
+		contract = self.arContract[strSymbol]
+		order = Order()
+		order.action = strAction
+		order.totalQuantity = iSize
+		order.orderType = 'LMT'
+		order.lmtPrice = fPrice
+		order.tif = 'DAY'
+		order.outsideRth = True
+		if iOrderId == -1:
+			iOrderId = self.iOrderId
+			self.iOrderId += 1
+		self.client.placeOrder(iOrderId, contract, order)
+		time.sleep(1)
+		return iOrderId
+
 	@staticmethod
 	def GetStockContractExchange():
 		iTime = PalmmicroStock.GetExchangeTime()
@@ -732,3 +755,7 @@ class IbkrStock(PalmmicroStock):
 		cls.client.disconnect()
 		if cls.ib_thread.is_alive():
 			cls.ib_thread.join(timeout = 5)
+
+	@classmethod
+	def PlaceOrder(cls, strSymbol, fPrice, iSize, strAction, iOrderId = -1):
+		return cls.client.wrapper.CallPlaceOrder(strSymbol, fPrice, iSize, strAction, iOrderId)

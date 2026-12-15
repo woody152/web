@@ -6,7 +6,7 @@ import websockets
 from typing import Callable
 
 class PalmmicroSocket:
-	def __init__(self, render_url: str, callback: Callable[[], pd.DataFrame | None], interval: float = 2.0):
+	def __init__(self, render_url: str, callback: Callable[[], pd.DataFrame | None], interval: float = 1.0):
 		self.render_url = render_url
 		self.interval = interval
 		self.running = False

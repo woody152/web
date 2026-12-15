@@ -24,20 +24,22 @@ class PalmmicroApp:
 	DEFAULT_RENDER_MODE = 0
 	DEFAULT_TWS_PORT = 7497
 	DEFAULT_TWS_ID = 2
+	DEFAULT_US_GRID = False
 
 	def __init__(self, root):
 		self.root = root
 		root.title('Palmmicro')
 		self.running = True
 		# 软件版本号
-		self.version = '0.88'
+		self.version = '0.89'
 		# 把DataFrame数据发送到公网，未避免重复发送，大家在运行前先看一下onrender.com和腾讯云上有没有数据在刷新。
 		self.iRenderMode = self._load_render_mode()
 		self.iTwsPort = self._load_tws_port()
 		self.iTwsId = self._load_tws_id()
+		self.bUsGrid = self._load_us_grid()
 		# 初始化企业微信数据发送程序，跟本地部署无关，不用管它，也不要注释掉。
 		self.tg = TelegramMsg()
-		self.grid = GridTrading(self.tg.IsRunning())	# 暂时使用企业微信数据发送程序的标记
+		self.grid = GridTrading(self.bUsGrid)
 		# 创建DataFrame
 		self.df = self.create_dataframe()
 		if self.df is not None:
@@ -131,6 +133,22 @@ class PalmmicroApp:
 				winreg.SetValueEx(key, 'TwsId', 0, winreg.REG_DWORD, iId)
 		except OSError as e:
 			TdxStock.TqDebug(f'保存TWS Client ID失败: {e}')
+
+	def _load_us_grid(self) -> bool:
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				iValue, _ = winreg.QueryValueEx(key, 'UsGrid')
+				return bool(int(iValue))
+		except (FileNotFoundError, OSError, ValueError):
+			...
+		return self.DEFAULT_US_GRID
+
+	def _save_us_grid(self, bValue: bool):
+		try:
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				winreg.SetValueEx(key, 'UsGrid', 0, winreg.REG_DWORD, int(bValue))
+		except OSError as e:
+			TdxStock.TqDebug(f'保存美股网格交易设置失败: {e}')
 
 	# iRenderMode > 0的时候使用的回调函数 - 返回当前最新数据
 	def get_current_data(self) -> pd.DataFrame | None:
@@ -232,6 +250,7 @@ class PalmmicroApp:
 		# TWS 参数用字符串变量保存，方便校验后再转 int
 		strPortVar = tk.StringVar(value = str(self.iTwsPort))
 		strIdVar = tk.StringVar(value = str(self.iTwsId))
+		bGridVar = tk.BooleanVar(value = self.bUsGrid)
 		frame = ttk.Frame(dialog, padding = 15)
 		frame.pack(fill = tk.BOTH, expand = True)
 		# 公网数据发送方式
@@ -252,6 +271,10 @@ class PalmmicroApp:
 		ttk.Label(tws_frame, text = 'Client ID:').grid(row = 1, column = 0, sticky = 'w', pady = 2)
 		ttk.Entry(tws_frame, textvariable = strIdVar, width = 10).grid(row = 1, column = 1, sticky = 'w', padx = (10, 0), pady = 2)
 		ttk.Label(tws_frame, text = '(默认 2)').grid(row = 1, column = 2, sticky = 'w', padx = (10, 0), pady = 2)
+		# 交易
+		trade_frame = ttk.LabelFrame(frame, text = '交易', padding = 10)
+		trade_frame.pack(fill = tk.X, pady = (15, 0))
+		ttk.Checkbutton(trade_frame, text = '美股网格交易', variable = bGridVar, onvalue = True, offvalue = False).pack(anchor = 'w', pady = 2)
 		ttk.Label(frame, text = '修改后需重启程序生效。', foreground = 'gray').pack(anchor = 'w', pady = (10, 0))
 
 		def _on_ok():
@@ -272,15 +295,18 @@ class PalmmicroApp:
 				messagebox.showerror('错误', 'Client ID 必须是非负整数。', parent = dialog)
 				return
 			iNewMode = iVar.get()
+			bNewGrid = bGridVar.get()
 			self._save_render_mode(iNewMode)
 			self._save_tws_port(iPort)
 			self._save_tws_id(iId)
+			self._save_us_grid(bNewGrid)
 			dialog.destroy()
-			bChanged = (self.iRenderMode != iNewMode) or (self.iTwsPort != iPort) or (self.iTwsId != iId)
+			bChanged = (self.iRenderMode != iNewMode) or (self.iTwsPort != iPort) or (self.iTwsId != iId) or (self.bUsGrid != bNewGrid)
 			if bChanged:
 				self.iRenderMode = iNewMode
 				self.iTwsPort = iPort
 				self.iTwsId = iId
+				self.bUsGrid = bNewGrid
 				messagebox.showinfo('提示', '设置已保存，重启程序后生效。', parent = self.root)
 
 		btn_frame = ttk.Frame(frame)
@@ -291,7 +317,7 @@ class PalmmicroApp:
 		dialog.update_idletasks()
 		iX = self.root.winfo_x() + (self.root.winfo_width() - dialog.winfo_width()) // 2
 		iY = self.root.winfo_y() + (self.root.winfo_height() - dialog.winfo_height()) // 2
-		dialog.geometry(f'+{iX}+{iY}')	
+		dialog.geometry(f'+{iX}+{iY}')
 
 	# 设置UI界面
 	def setup_ui(self):
@@ -369,7 +395,7 @@ class PalmmicroApp:
 			total_count = len(self.df)	# type: ignore
 			self.status_label.config(text = f"显示行数: {filtered_count} (共{total_count}行，过滤{total_count - filtered_count}行)")
 	
-	# 数据更新循环 - 每秒更新一次
+	# 数据更新循环 - 每0.1秒更新一次
 	def update_data_loop(self):
 		while self.running:
 			if self.update_data():
@@ -377,7 +403,7 @@ class PalmmicroApp:
 				self.root.after(0, self.refresh_treeview)
 				self.d.data = self.pdf.GetDataFrame()
 				self.d.update_settings(column_formats = self.d_column_formats)
-			time.sleep(1)
+			time.sleep(0.1)
 
 	def update_data(self):
 		with PalmmicroStock._global_lock:
@@ -391,6 +417,7 @@ class PalmmicroApp:
 							if self.pdf.ProcessPriceAndSize(stock, mkt_stock, strType, self.arSinaStock.get('CNY'), self.arMktList):
 								bChanged = True
 								if self.tg.IsRunning() and self.IsChinaMarketOpen():
+								#if self.tg.IsRunning():
 									self.tg.UpdateData(self.pdf, stock, mkt_stock, strType, strMktType)
 					stock.SetUpdated(strType, False)
 			for strMktType in PalmmicroStock.GetTypeList():
@@ -435,4 +462,3 @@ class PalmmicroApp:
 		elif iTime >= 1300 and iTime < 1500:
 			return True
 		return False
-		#return True
