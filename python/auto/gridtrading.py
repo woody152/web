@@ -1,4 +1,4 @@
-from palmmicrostock import IbkrStock
+from palmmicrostock import PalmmicroStock, IbkrStock
 
 class GridTrading:
 	CURR_FUT = '202703'
@@ -9,10 +9,10 @@ class GridTrading:
 		self.arOrder = {}
 		self.spx_cal = {}
 		if self.bRunning:
-			self.arOrder['KWEB'] = self._getOrderArray([18.65, 19.63, 20.67, 21.61, 21.71, 21.98, 22.55, 22.71, 24.31, 28.99, 30.40, 42.15], 200, -1, -1)
-			self.arOrder['TLT'] = self._getOrderArray([77.01, 78.87, 80.77, 80.88, 81.69, 82.67, 83.47, 88.11], 100, -1, -1)
-			self.arOrder['SPX'] = self._getOrderArray([5771.31, 6909.53, 7088.85, 7215.48, 7229.32, 7549.12, 7558.22, 8124.90, 8178.86])
-			self._adjustOrderArray('MES' + self.CURR_FUT, self.arOrder['SPX'], 1.0093, -1, -1)
+			self.arOrder['KWEB'] = self._getOrderArray([18.65, 19.63, 20.69, 21.59, 21.71, 21.95, 22.50, 22.71, 24.31, 28.99, 30.40, 42.15], 200, 2, -1)
+			self.arOrder['TLT'] = self._getOrderArray([77.01, 79.07, 80.93, 81.16, 82.00, 82.80, 83.47, 88.11], 100, 1, -1)
+			self.arOrder['SPX'] = self._getOrderArray([5771.31, 6848.71, 6997.69, 7159.06, 7205.79, 7562.88, 8124.90, 8178.86])
+			self._adjustOrderArray('MES' + self.CURR_FUT, self.arOrder['SPX'], 1.0093, -1, 2)
 			self._adjustOrderArray('MES' + self.NEXT_FUT, self.arOrder['SPX'], 1.0194, -1, -1)
             
 	@staticmethod
@@ -62,9 +62,10 @@ class GridTrading:
 						else:
 							self._askPriceTrade(strSymbol, fPrice, arOrder, iSize, arPrice)
 						stock.SetUpdated(strType, False)
-				if stock.IsUpdated('LAST'):
-					self._lastPriceTrade(stock)
-					stock.SetUpdated('LAST', False)
+				if PalmmicroStock.IsMarketOpen():
+					if stock.IsUpdated('LAST'):
+						self._lastPriceTrade(stock)
+						stock.SetUpdated('LAST', False)
 
 	def _askPriceTrade(self, strSymbol, fSell, arOrder, iSize, arPrice):
 		iPos = arOrder['BUY_org_pos']

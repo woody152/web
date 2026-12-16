@@ -293,6 +293,7 @@ function _updateStockOptionDividend($ref, $strSymbol, $strStockId, $his_sql, $st
 		DebugString('Dividend updated');
        	$cal_sql = GetCalibrationSql();
 		$net_sql = GetNetValueHistorySql();
+		if ($net_sql->Count($strStockId) == 0)	$net_sql = GetStockHistorySql();
   		if ($strClosePrev = $cal_sql->GetClosePrev($strStockId, $strDate))
   		{	// SPY, TQQQ
   			$strDatePrev = $cal_sql->GetDatePrev($strStockId, $strDate);

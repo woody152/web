@@ -31,7 +31,7 @@ class PalmmicroApp:
 		root.title('Palmmicro')
 		self.running = True
 		# 软件版本号
-		self.version = '0.89'
+		self.version = '0.90'
 		# 把DataFrame数据发送到公网，未避免重复发送，大家在运行前先看一下onrender.com和腾讯云上有没有数据在刷新。
 		self.iRenderMode = self._load_render_mode()
 		self.iTwsPort = self._load_tws_port()
@@ -152,7 +152,7 @@ class PalmmicroApp:
 
 	# iRenderMode > 0的时候使用的回调函数 - 返回当前最新数据
 	def get_current_data(self) -> pd.DataFrame | None:
-		if (self.iRenderMode == 1 and self.IsChinaMarketOpen()) or self.iRenderMode == 2:
+		if (self.iRenderMode == 1 and PalmmicroStock.IsChinaMarketOpen()) or self.iRenderMode == 2:
 			return self.pdf.GetDisplayDataFrame()
 		return None
 
@@ -416,7 +416,7 @@ class PalmmicroApp:
 						if stock.IsUpdated(strType) or mkt_stock.IsUpdated(strMktType):
 							if self.pdf.ProcessPriceAndSize(stock, mkt_stock, strType, self.arSinaStock.get('CNY'), self.arMktList):
 								bChanged = True
-								if self.tg.IsRunning() and self.IsChinaMarketOpen():
+								if self.tg.IsRunning() and PalmmicroStock.IsChinaMarketOpen():
 								#if self.tg.IsRunning():
 									self.tg.UpdateData(self.pdf, stock, mkt_stock, strType, strMktType)
 					stock.SetUpdated(strType, False)
@@ -453,12 +453,3 @@ class PalmmicroApp:
 		if hasattr(self, 'tree'):
 			for item in self.tree.get_children():
 				self.tree.delete(item)
-
-	@staticmethod
-	def IsChinaMarketOpen():
-		iTime = PalmmicroStock.GetExchangeTime('SZSE')
-		if iTime >= 915 and iTime < 1130:
-			return True
-		elif iTime >= 1300 and iTime < 1500:
-			return True
-		return False

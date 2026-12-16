@@ -117,8 +117,8 @@ class TelegramMsg:
 		strDebug += self.FENCE + mkt_stock.GetTypeDisplay(strType) + ' ' + pdf.CombineSizeAndPrice(strMktSymbol, mkt_stock, iMktSize, strMktType)
 		if ar['Note'] != '':
 			strDebug += self.FENCE + ar['Note']
-		if (fRatio < -0.001 and strType == 'SELL') or (fRatio > 0.001 and strType == 'BUY'):
-			print(f"{strDebug}{self.FENCE}对冲值:{iSize / iMktSize:.0f}")
+		#if (fRatio < -0.001 and strType == 'SELL') or (fRatio > 0.001 and strType == 'BUY'):
+			#print(f"{strDebug}{self.FENCE}对冲值:{iSize / iMktSize:.0f}")
 		if iMktSize >= 100 and ((fRatio < -0.01 and strType == 'SELL') or (fRatio > 0.005 and strType == 'BUY')):
 			self._postMsg(strDebug, strMsgType)
 		if strSymbol in self.arSendMsg:

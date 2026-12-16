@@ -281,7 +281,24 @@ class PalmmicroStock:
 			raise ValueError(f'Unsupported exchange: {strName}')
 		now_exchange = datetime.now(ZoneInfo(exchange_timezones[strName]))
 		return now_exchange.hour * 100 + now_exchange.minute
-		
+
+	@staticmethod
+	def IsChinaMarketOpen():
+		iTime = PalmmicroStock.GetExchangeTime('SZSE')
+		if iTime >= 915 and iTime < 1130:
+			return True
+		elif iTime >= 1300 and iTime < 1500:
+			return True
+		return False
+
+	@staticmethod
+	def IsMarketOpen():
+		iTime = PalmmicroStock.GetExchangeTime()	
+		if iTime >= 930 and iTime < 1600:
+			return True
+		return False
+	
+
 #新浪股票类，继承自 PalmmicroStock, 使用新浪接口返回的原始数据字符串进行初始化, 格式如: 'var hq_str_sh600036="招商银行,36.50,36.48,...";'
 class SinaStock(PalmmicroStock):
 	arStock = {}
@@ -556,13 +573,17 @@ class PalmmicroWrapper(EWrapper):
 			return cls.FUT_DICT[strSymbol]
 		return strSymbol
 
+	@staticmethod
+	def MatchFutureSymbol(strSymbol):
+		return re.match(r'([A-Za-z]+)(\d+)', strSymbol)
+
 	def nextValidId(self, orderId: int):
 		self.iOrderId = orderId
 		self.iRequestId = 0
 		self.arContract = {}
 		for strSymbol in self.arSymbol:
 			contract = Contract()
-			m = re.match(r'([A-Za-z]+)(\d+)', strSymbol)
+			m = self.MatchFutureSymbol(strSymbol)
 			if m is not None:
 				strPrefix, strDate = m.groups()
 				contract.secType = 'FUT'
@@ -698,7 +719,8 @@ class PalmmicroWrapper(EWrapper):
 		order.orderType = 'LMT'
 		order.lmtPrice = fPrice
 		order.tif = 'DAY'
-		order.outsideRth = True
+		if self.MatchFutureSymbol(strSymbol) is None:
+			order.outsideRth = True
 		if iOrderId == -1:
 			iOrderId = self.iOrderId
 			self.iOrderId += 1
