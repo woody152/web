@@ -1,3 +1,5 @@
+import queue
+
 from palmmicrostock import PalmmicroStock, IbkrStock
 
 class GridTrading:
@@ -9,10 +11,10 @@ class GridTrading:
 		self.arOrder = {}
 		self.spx_cal = {}
 		if self.bRunning:
-			self.arOrder['KWEB'] = self._getOrderArray([18.65, 19.63, 20.69, 21.59, 21.71, 21.95, 22.50, 22.71, 24.31, 28.99, 30.40, 42.15], 200, 2, -1)
-			self.arOrder['TLT'] = self._getOrderArray([77.01, 79.07, 80.93, 81.16, 82.00, 82.80, 83.47, 88.11], 100, 1, -1)
-			self.arOrder['SPX'] = self._getOrderArray([5771.31, 6848.71, 6997.69, 7159.06, 7205.79, 7562.88, 8124.90, 8178.86])
-			self._adjustOrderArray('MES' + self.CURR_FUT, self.arOrder['SPX'], 1.0093, -1, 2)
+			self.arOrder['KWEB'] = self._getOrderArray([18.65, 19.75, 20.92, 21.67, 21.75, 21.86, 22.43, 23.95, 28.15, 30.40, 42.15], 200, 2, -1)
+			self.arOrder['TLT'] = self._getOrderArray([76.70, 78.95, 80.71, 80.98, 81.05, 82.46, 83.05, 87.79], 100, 1, -1)
+			self.arOrder['SPX'] = self._getOrderArray([5771.31, 6867.80, 7091.37, 7108.66, 7209.07, 7550.33, 8104.65, 8178.86])
+			self._adjustOrderArray('MES' + self.CURR_FUT, self.arOrder['SPX'], 1.0088, 3, 5)
 			self._adjustOrderArray('MES' + self.NEXT_FUT, self.arOrder['SPX'], 1.0194, -1, -1)
             
 	@staticmethod
@@ -50,10 +52,16 @@ class GridTrading:
 
 	def Run(self):
 		if self.bRunning:
-			for stock in IbkrStock.GetGridStock().values():
+			self._runOrderChanged()
+			for stock in IbkrStock.GetGridStocks().values():
 				for strType in stock.GetTypeList():
-					if stock.IsUpdated(strType):
-						(strSymbol, fPrice), = stock.GetNamePrice(strType).items()
+					bUpdated = False
+					with PalmmicroStock._global_lock:
+						if stock.IsUpdated(strType):
+							(strSymbol, fPrice), = stock.GetNamePrice(strType).items()
+							stock.SetUpdated(strType, False)
+							bUpdated = True
+					if bUpdated:		
 						arOrder = self.arOrder[strSymbol]
 						iSize = arOrder['size']
 						arPrice = arOrder['price']
@@ -61,11 +69,24 @@ class GridTrading:
 							self._bidPriceTrade(strSymbol, fPrice, arOrder, iSize, arPrice)
 						else:
 							self._askPriceTrade(strSymbol, fPrice, arOrder, iSize, arPrice)
-						stock.SetUpdated(strType, False)
 				if PalmmicroStock.IsMarketOpen():
-					if stock.IsUpdated('LAST'):
-						self._lastPriceTrade(stock)
-						stock.SetUpdated('LAST', False)
+					bUpdated = False
+					with PalmmicroStock._global_lock:
+						if stock.IsUpdated('LAST'):
+							(strSymbol, fPrice), = stock.GetNamePrice('LAST').items()
+							stock.SetUpdated('LAST', False)
+							bUpdated = True
+					if bUpdated:		
+						self._lastPriceTrade(strSymbol, fPrice)
+
+	def _placeOrder(self, strSymbol, fPrice, iSize, strAction, iOrderId = -1):
+		if strSymbol in self.arOrder:
+			if iOrderId == -1:
+				print(f'新{strAction} {strSymbol}订单')
+			else:
+				print(f'修改{strAction} {strSymbol}订单: orderId={iOrderId}')
+			return IbkrStock.PlaceOrder(strSymbol, fPrice, iSize, strAction, iOrderId)
+		return -1
 
 	def _askPriceTrade(self, strSymbol, fSell, arOrder, iSize, arPrice):
 		iPos = arOrder['BUY_org_pos']
@@ -115,8 +136,7 @@ class GridTrading:
 		else:
 			return strSymbol
 
-	def _lastPriceTrade(self, stock):
-		(strSymbol, fLast), = stock.GetNamePrice().items()
+	def _lastPriceTrade(self, strSymbol, fLast):
 		if strSymbol.startswith('MES'):
 			fAdjust = self.spx_cal[strSymbol].Calc(fLast)
 			if fAdjust > 1.0:
@@ -137,9 +157,104 @@ class GridTrading:
 			for key in self.spx_cal:
 				self.spx_cal[key].SetPrice(fLast)
 
-	def _placeOrder(self, strSymbol, fPrice, iSize, strAction, iOrderId = -1):
-		print('Place', strAction, 'order', strSymbol)
-		return IbkrStock.PlaceOrder(strSymbol, fPrice, iSize, strAction, iOrderId)
+	@staticmethod
+	def IncSellPos(arOrder, iFrom):
+		arOrder['SELL_pos'] = iFrom + 1
+		if arOrder['SELL_pos'] >= len(arOrder['price']):
+			arOrder['SELL_pos'] = -1
+
+	def _handle_filled(self, filled):
+		# 处理成交订单
+		orderId = filled['orderId']
+		for strSymbol in self.arOrder.keys():
+			arOrder = self.arOrder[strSymbol]
+			if arOrder['BUY_id'] == orderId:
+				if arOrder['size'] == int(filled['cumQty']):
+					arOrder['BUY_id'] = -1
+					strSellSymbol = self.__get_sell_symbol(strSymbol)
+					arSellOrder = self.arOrder[strSellSymbol]
+					iOldSellPos = arSellOrder['SELL_pos']
+					self.IncSellPos(arSellOrder, arOrder['BUY_pos'])
+					iSellPos = arSellOrder['SELL_pos']
+					arSellOrder['SELL_org_pos'] = iSellPos
+					arOrder['BUY_pos'] -= 1
+					arOrder['BUY_org_pos'] = arOrder['BUY_pos']
+					if arSellOrder['SELL_id'] != -1 and iSellPos > -1 and iSellPos != iOldSellPos:
+						fPrice = arSellOrder['price'][iSellPos]
+						#if arSellOrder['VWAP_pos'] == iSellPos:
+						self._placeOrder(strSellSymbol, fPrice, arSellOrder['size'], 'SELL', arSellOrder['SELL_id'])
+				return True
+			elif arOrder['SELL_id'] == orderId:
+				if arOrder['size'] == int(filled['cumQty']):
+					arOrder['SELL_id'] = -1
+					strBuySymbol = self.__get_buy_symbol(strSymbol)
+					arBuyOrder = self.arOrder[strBuySymbol]
+					iOldBuyPos = arBuyOrder['BUY_pos']
+					arBuyOrder['BUY_pos'] = arOrder['SELL_pos'] - 1
+					arBuyOrder['BUY_org_pos'] = arBuyOrder['BUY_pos']
+					self.IncSellPos(arOrder, arOrder['SELL_pos'])
+					arOrder['SELL_org_pos'] = arOrder['SELL_pos']
+					if arBuyOrder['BUY_id'] != -1 and arBuyOrder['BUY_pos'] > -1 and arBuyOrder['BUY_pos'] != iOldBuyPos:
+						self._placeOrder(strBuySymbol, arBuyOrder['price'][arBuyOrder['BUY_pos']], arBuyOrder['size'], 'BUY', arBuyOrder['BUY_id'])
+				return True
+		return False
+
+	def _handle_cancelled(self, orderId):
+		# 处理撤单订单
+		print(f'订单撤单: orderId={orderId}')
+		for strSymbol in self.arOrder.keys():
+			arOrder = self.arOrder[strSymbol]
+			if arOrder['BUY_id'] == orderId:
+				arOrder['BUY_id'] = -1
+				arOrder['BUY_pos'] = -1
+				arOrder['BUY_org_pos'] = -1
+				return True
+			elif arOrder['SELL_id'] == orderId:
+				arOrder['SELL_id'] = -1
+				arOrder['SELL_pos'] = -1
+				arOrder['SELL_org_pos'] = -1
+				return True
+		return False
+
+	# 用 queue.Queue 后，get_nowait() 抛 queue.Empty 表示队列已空；
+	# 每个 get() 成功后必须 task_done()，处理失败放回队尾前也要先 task_done()。
+	def _runOrderChanged(self):
+		filled_items = []
+		cancelled_items = []
+		filled_queue = IbkrStock.GetFilledQueue()
+		cancelled_queue = IbkrStock.GetCancelledQueue()
+		with IbkrStock.GetLock():
+			# 一次性取出当前队列快照，避免处理失败的元素本轮被重复取出
+			while True:
+				try:
+					filled_items.append(filled_queue.get_nowait())
+					filled_queue.task_done()
+				except queue.Empty:
+					break
+			while True:
+				try:
+					cancelled_items.append(cancelled_queue.get_nowait())
+					cancelled_queue.task_done()
+				except queue.Empty:
+					break
+		# 处理成交，处理不了的收集起来
+		failed_filled = []
+		for filled in filled_items:
+			if not self._handle_filled(filled):
+				failed_filled.append(filled)
+		# 处理撤单，处理不了的收集起来
+		failed_cancelled = []
+		for cancelled_id in cancelled_items:
+			if not self._handle_cancelled(cancelled_id):
+				failed_cancelled.append(cancelled_id)
+		# 把处理不了的放回队列（放队尾），留给其它消费者/下一轮
+		# 注意：这些元素在上面的 get 时已经 task_done() 过了，这里 put 会重新计入 unfinished_tasks
+		if failed_filled or failed_cancelled:
+			with IbkrStock.GetLock():
+				for filled in failed_filled:
+					filled_queue.put(filled)
+				for cancelled_id in failed_cancelled:
+					cancelled_queue.put(cancelled_id)
 
 
 class Calibration:

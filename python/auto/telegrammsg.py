@@ -33,7 +33,10 @@ arSymbolKey = {'SH501018': '4ae049cf-',
 class TelegramMsg:
 	FENCE = ' | '
 
-	def __init__(self):
+	def __init__(self, bRunning):
+		if not bRunning:
+			self.bRunning = False
+			return
 		try:
 			from _tgprivate import WECHAT_KEY	# type: ignore
 			from _tgprivate import arSymbolKey	# type: ignore
@@ -118,7 +121,7 @@ class TelegramMsg:
 		if ar['Note'] != '':
 			strDebug += self.FENCE + ar['Note']
 		#if (fRatio < -0.001 and strType == 'SELL') or (fRatio > 0.001 and strType == 'BUY'):
-			#print(f"{strDebug}{self.FENCE}对冲值:{iSize / iMktSize:.0f}")
+			#print(f'{strDebug}{self.FENCE}对冲值:{iSize / iMktSize:.0f}')
 		if iMktSize >= 100 and ((fRatio < -0.01 and strType == 'SELL') or (fRatio > 0.005 and strType == 'BUY')):
 			self._postMsg(strDebug, strMsgType)
 		if strSymbol in self.arSendMsg:

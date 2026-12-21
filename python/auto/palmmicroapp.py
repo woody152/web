@@ -1,4 +1,5 @@
 import dtale
+import os
 import pandas as pd
 import threading
 import time
@@ -6,16 +7,18 @@ import tkinter as tk
 import winreg
 
 from tkinter import ttk, PhotoImage, messagebox
+from typing import Dict, List
 
 from gridtrading import GridTrading
-from palmmicrostock import PalmmicroStock, SinaStock, TdxStock, IbkrStock
 from palmmicroapi import PalmmicroAPI, PalmmicroDataFrame
 from palmmicrosocket import PalmmicroSocket
+from palmmicrostock import PalmmicroWrapper, PalmmicroStock, SinaStock, TdxStock, IbkrStock
 from telegrammsg import TelegramMsg
 
 class PalmmicroApp:
 	TIMEOUT = 4
 	REG_PATH = r'Software\Palmmicro\auto'
+	DEFAULT_TDX_PATH = 'C:/new_tdx64/PYPlugins/user'
 	DEFAULT_GEOMETRY = '1024x768'
 	# RenderMode: 0=不连接, 1=onrender公网, 2=腾讯云
 	RENDER_URLS = {1: 'wss://palmmicro.onrender.com/ws',
@@ -24,27 +27,45 @@ class PalmmicroApp:
 	DEFAULT_RENDER_MODE = 0
 	DEFAULT_TWS_PORT = 7497
 	DEFAULT_TWS_ID = 2
-	DEFAULT_US_GRID = False
+	DEFAULT_TELEGRAM = False
+	DEFAULT_FUT_DICT = {'hf_CL': 'MCL202702',
+						'hf_ES': 'MES202703',
+						'hf_GC': '1OZ202702',
+						'hf_NQ': 'MNQ202703'
+					   }
+	DEFAULT_MULTIPLIER = {'hf_CL': 100,
+						  'hf_ES': 5,
+						  'hf_GC': 1,
+						  'hf_NQ': 2,
+						  'hf_SI': 5000,
+						  'nf_AG0': 15,
+						  'nf_M0': 10,
+						  'default': 1
+						 }	
 
 	def __init__(self, root):
 		self.root = root
 		root.title('Palmmicro')
 		self.running = True
 		# 软件版本号
-		self.version = '0.90'
-		# 把DataFrame数据发送到公网，未避免重复发送，大家在运行前先看一下onrender.com和腾讯云上有没有数据在刷新。
+		self.version = '0.91'
+		self.strTdxPath = self._load_tdx_path()
+		# 把DataFrame数据发送到公网, 未避免重复发送, 大家在运行前先看一下onrender.com和腾讯云上有没有数据在刷新。
 		self.iRenderMode = self._load_render_mode()
 		self.iTwsPort = self._load_tws_port()
 		self.iTwsId = self._load_tws_id()
-		self.bUsGrid = self._load_us_grid()
-		# 初始化企业微信数据发送程序，跟本地部署无关，不用管它，也不要注释掉。
-		self.tg = TelegramMsg()
-		self.grid = GridTrading(self.bUsGrid)
+		self.bTelegram = self._load_telegram()
+		# 加载期货合约映射, 并注入到 PalmmicroWrapper.arFutureDict, 供后续 IbkrStock/PalmmicroWrapper 使用
+		self.dFutDict = self._load_fut_dict()
+		PalmmicroWrapper.arFutureDict = dict(self.dFutDict)
+		# 加载期货倍率映射, 并注入到 PalmmicroAPI.arMultiplier
+		self.dMultiplier = self._load_multiplier()
+		PalmmicroAPI.arMultiplier = dict(self.dMultiplier)		
 		# 创建DataFrame
 		self.df = self.create_dataframe()
 		if self.df is not None:
 			# 启动数据更新线程
-			self.update_thread = threading.Thread(target = self.update_data_loop, daemon = True, name = f"{self.__class__.__name__}-{self.version}")
+			self.update_thread = threading.Thread(target = self.update_data_loop, daemon = True, name = f'{self.__class__.__name__}-{self.version}')
 			self.update_thread.start()
 			if self.iRenderMode > 0:
 				self.sender = PalmmicroSocket(self.RENDER_URLS[self.iRenderMode], self.get_current_data)
@@ -57,98 +78,8 @@ class PalmmicroApp:
 		root.geometry(self._load_geometry())  # 恢复上次保存的窗口大小
 		root.resizable(True, True)
 		root.iconphoto(True, icon)
-		# 保持引用，防止被垃圾回收
+		# 保持引用, 防止被垃圾回收
 		root.icon_image = icon
-
-	# 从注册表读取窗口大小，失败或没有记录时返回默认值。
-	def _load_geometry(self) -> str:
-		try:
-			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
-				strGeometry, _ = winreg.QueryValueEx(key, 'Geometry')
-				# 简单校验格式，防止脏数据导致 geometry 报错
-				iW, iH = strGeometry.lower().split('x')
-				if int(iW) > 100 and int(iH) > 100:
-					return strGeometry
-		except (FileNotFoundError, OSError, ValueError):
-			...
-		return self.DEFAULT_GEOMETRY
-
-	# 把当前窗口大小写入注册表
-	def _save_geometry(self):
-		try:
-			strGeometry = self.root.geometry()          # 形如 '1024x768+100+100'
-			strSize = strGeometry.split('+')[0]         # 只保留 '1024x768'
-			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
-				winreg.SetValueEx(key, 'Geometry', 0, winreg.REG_SZ, strSize)
-		except OSError as e:
-			TdxStock.TqDebug(f'保存窗口大小失败: {e}')
-
-	def _load_render_mode(self) -> int:
-		try:
-			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
-				iMode, _ = winreg.QueryValueEx(key, 'RenderMode')
-				if int(iMode) in (0, 1, 2):
-					return int(iMode)
-		except (FileNotFoundError, OSError, ValueError):
-			...
-		return self.DEFAULT_RENDER_MODE
-
-	def _save_render_mode(self, iMode: int):
-		try:
-			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
-				winreg.SetValueEx(key, 'RenderMode', 0, winreg.REG_DWORD, iMode)
-		except OSError as e:
-			TdxStock.TqDebug(f'保存连接模式失败: {e}')
-
-	def _load_tws_port(self) -> int:
-		try:
-			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
-				iPort, _ = winreg.QueryValueEx(key, 'TwsPort')
-				if 1 <= int(iPort) <= 65535:
-					return int(iPort)
-		except (FileNotFoundError, OSError, ValueError):
-			...
-		return self.DEFAULT_TWS_PORT
-
-	def _save_tws_port(self, iPort: int):
-		try:
-			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
-				winreg.SetValueEx(key, 'TwsPort', 0, winreg.REG_DWORD, iPort)
-		except OSError as e:
-			TdxStock.TqDebug(f'保存TWS端口失败: {e}')
-
-	def _load_tws_id(self) -> int:
-		try:
-			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
-				iId, _ = winreg.QueryValueEx(key, 'TwsId')
-				if int(iId) >= 0:
-					return int(iId)
-		except (FileNotFoundError, OSError, ValueError):
-			...
-		return self.DEFAULT_TWS_ID
-
-	def _save_tws_id(self, iId: int):
-		try:
-			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
-				winreg.SetValueEx(key, 'TwsId', 0, winreg.REG_DWORD, iId)
-		except OSError as e:
-			TdxStock.TqDebug(f'保存TWS Client ID失败: {e}')
-
-	def _load_us_grid(self) -> bool:
-		try:
-			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
-				iValue, _ = winreg.QueryValueEx(key, 'UsGrid')
-				return bool(int(iValue))
-		except (FileNotFoundError, OSError, ValueError):
-			...
-		return self.DEFAULT_US_GRID
-
-	def _save_us_grid(self, bValue: bool):
-		try:
-			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
-				winreg.SetValueEx(key, 'UsGrid', 0, winreg.REG_DWORD, int(bValue))
-		except OSError as e:
-			TdxStock.TqDebug(f'保存美股网格交易设置失败: {e}')
 
 	# iRenderMode > 0的时候使用的回调函数 - 返回当前最新数据
 	def get_current_data(self) -> pd.DataFrame | None:
@@ -200,7 +131,7 @@ class PalmmicroApp:
 
 	def create_dataframe(self):
 		self.arMktList = []
-		self.arTdxStock = TdxStock.TqInit()
+		self.arTdxStock = TdxStock.TqInit(self.strTdxPath)
 		if self.arTdxStock is None:
 			self.strError = '没有找到通达信Python软件, 请先安装运行支持Python接口的64位通达信程序。'
 			return None
@@ -216,20 +147,22 @@ class PalmmicroApp:
 				self._debug('连接PalmmicroAPI接口失败, 请重新运行程序。多次失败的话可以尝试换一个网络和IP地址后再连接。')
 				return None
 			else:
-				if isinstance(config_dict, dict) == False:
+				if not isinstance(config_dict, dict):
 					self._debug('没有正确获得PalmmicroAPI接口数据, 原因是: ' + config_dict)
 					return None
 		except (ImportError, AttributeError):
 			# 模块不存在或没有 BOT_TOKEN 变量
 			self._debug('没有找到PalmmicroAPI接口密钥, 请联系woody@palmmicro.com获取授权。')
 			return None
+		self.grid = GridTrading(TdxStock.TqHasGrid())
+		self.tg = TelegramMsg(self.bTelegram)
 		api = PalmmicroAPI(config_dict)
 		arIbkrSymbol = self._getIbkrSymbolArray(api.GetMapping())
 		arIbkrStock = IbkrStock.InitAPI(arIbkrSymbol, self.grid.GetSymbolArray(), self.iTwsPort, self.iTwsId)
-		if self._waitIbkrStock(arIbkrStock, arIbkrSymbol) == False:
+		if not self._waitIbkrStock(arIbkrStock, arIbkrSymbol):
 			self._debug(f'没有找到TWS数据, 请确认TWS已经运行, 并且TWS API已经在{self.iTwsPort}端口打开了监听。')
 			return None		
-		if self._waitSinaStock() == False:
+		if not self._waitSinaStock():
 			self._debug('没有找到新浪数据, 请确认网络通信正常。')
 			return None
 		self.pdf = PalmmicroDataFrame(api)
@@ -246,22 +179,25 @@ class PalmmicroApp:
 		dialog.transient(self.root)
 		dialog.grab_set()
 		dialog.resizable(False, False)
+		strTdxPathVar = tk.StringVar(value = self.strTdxPath)
 		iVar = tk.IntVar(value = self.iRenderMode)
-		# TWS 参数用字符串变量保存，方便校验后再转 int
+		# TWS 参数用字符串变量保存, 方便校验后再转 int
 		strPortVar = tk.StringVar(value = str(self.iTwsPort))
 		strIdVar = tk.StringVar(value = str(self.iTwsId))
-		bGridVar = tk.BooleanVar(value = self.bUsGrid)
+		bTelegramVar = tk.BooleanVar(value = self.bTelegram)
 		frame = ttk.Frame(dialog, padding = 15)
 		frame.pack(fill = tk.BOTH, expand = True)
-		# 公网数据发送方式
-		render_frame = ttk.LabelFrame(frame, text = '公网数据发送方式', padding = 10)
-		render_frame.pack(fill = tk.X, pady = (0, 0))
-		arOptions = [(0, '不发送（不连接任何服务器）'),
-					 (1, 'palmmicro.onrender.com 公网服务器'),
-					 (2, '腾讯云测试服务器'),
-					]
-		for iValue, strText in arOptions:
-			ttk.Radiobutton(render_frame, text = strText, variable = iVar, value = iValue).pack(anchor = 'w', pady = 2)
+		# 通达信路径
+		tdx_frame = ttk.LabelFrame(frame, text = '通达信安装路径', padding = 10)
+		tdx_frame.pack(fill = tk.X, pady = (0, 0))
+		ttk.Label(tdx_frame, text = 'Python接口目录:').grid(row = 0, column = 0, sticky = 'w', pady = 2)
+		arHistory = self._load_tdx_path_history()
+		if self.strTdxPath not in arHistory:
+			arHistory.insert(0, self.strTdxPath)
+		tdx_combo = ttk.Combobox(tdx_frame, textvariable = strTdxPathVar, values = arHistory[:5], width = 50)
+		tdx_combo.grid(row = 0, column = 1, sticky = 'w', padx = (10, 0), pady = 2)		
+		#ttk.Entry(tdx_frame, textvariable = strTdxPathVar, width = 50).grid(row = 0, column = 1, sticky = 'w', padx = (10, 0), pady = 2)
+		#ttk.Label(tdx_frame, text = '(如 C:/new_tdx64/PYPlugins/user)', foreground = 'gray').grid(row = 1, column = 0, columnspan = 2, sticky = 'w', pady = (2, 0))		
 		# TWS 连接参数
 		tws_frame = ttk.LabelFrame(frame, text = 'TWS API连接参数', padding = 10)
 		tws_frame.pack(fill = tk.X, pady = (15, 0))
@@ -271,10 +207,23 @@ class PalmmicroApp:
 		ttk.Label(tws_frame, text = 'Client ID:').grid(row = 1, column = 0, sticky = 'w', pady = 2)
 		ttk.Entry(tws_frame, textvariable = strIdVar, width = 10).grid(row = 1, column = 1, sticky = 'w', padx = (10, 0), pady = 2)
 		ttk.Label(tws_frame, text = '(默认 2)').grid(row = 1, column = 2, sticky = 'w', padx = (10, 0), pady = 2)
+		# 公网数据发送方式
+		render_frame = ttk.LabelFrame(frame, text = '汇总消息发送方式', padding = 10)
+		render_frame.pack(fill = tk.X, pady = (15, 0))
+		arOptions = [(0, '不发送(不连接任何服务器)'),
+					 (1, 'palmmicro.onrender.com 公网服务器'),
+					 (2, '腾讯云测试服务器'),
+					]
+		for iValue, strText in arOptions:
+			ttk.Radiobutton(render_frame, text = strText, variable = iVar, value = iValue).pack(anchor = 'w', pady = 2)
 		# 交易
-		trade_frame = ttk.LabelFrame(frame, text = '交易', padding = 10)
+		trade_frame = ttk.LabelFrame(frame, text = '单独消息发送方式', padding = 10)
 		trade_frame.pack(fill = tk.X, pady = (15, 0))
-		ttk.Checkbutton(trade_frame, text = '美股网格交易', variable = bGridVar, onvalue = True, offvalue = False).pack(anchor = 'w', pady = 2)
+		ttk.Checkbutton(trade_frame, text = '企业微信', variable = bTelegramVar, onvalue = True, offvalue = False).pack(anchor = 'w', pady = 2)
+		# 高级设置入口
+		adv_frame = ttk.Frame(frame)
+		adv_frame.pack(fill = tk.X, pady = (15, 0))
+		ttk.Button(adv_frame, text = '期货合约和倍率设置...', command = self._open_future_settings).pack(anchor = 'w')		
 		ttk.Label(frame, text = '修改后需重启程序生效。', foreground = 'gray').pack(anchor = 'w', pady = (10, 0))
 
 		def _on_ok():
@@ -295,22 +244,157 @@ class PalmmicroApp:
 				messagebox.showerror('错误', 'Client ID 必须是非负整数。', parent = dialog)
 				return
 			iNewMode = iVar.get()
-			bNewGrid = bGridVar.get()
+			bTelegram = bTelegramVar.get()
+			strNewTdxPath = strTdxPathVar.get().strip()
+			if not strNewTdxPath:
+				messagebox.showerror('错误', '通达信路径不能为空。', parent = dialog)
+				return
+			if not os.path.isdir(strNewTdxPath):
+				if not messagebox.askyesno('提示', f'路径 "{strNewTdxPath}" 不存在, 仍要保存吗?', parent = dialog):
+					return
 			self._save_render_mode(iNewMode)
 			self._save_tws_port(iPort)
 			self._save_tws_id(iId)
-			self._save_us_grid(bNewGrid)
+			self._save_telegram(bTelegram)
+			self._save_tdx_path(strNewTdxPath)
+			self._save_tdx_path_history(strNewTdxPath)
 			dialog.destroy()
-			bChanged = (self.iRenderMode != iNewMode) or (self.iTwsPort != iPort) or (self.iTwsId != iId) or (self.bUsGrid != bNewGrid)
+			bChanged = (self.iRenderMode != iNewMode) or (self.iTwsPort != iPort) or (self.iTwsId != iId) or (self.bTelegram != bTelegram) or (self.strTdxPath != strNewTdxPath)
 			if bChanged:
 				self.iRenderMode = iNewMode
 				self.iTwsPort = iPort
 				self.iTwsId = iId
-				self.bUsGrid = bNewGrid
-				messagebox.showinfo('提示', '设置已保存，重启程序后生效。', parent = self.root)
+				self.bTelegram = bTelegram
+				self.strTdxPath = strNewTdxPath
+				messagebox.showinfo('提示', '设置已保存, 重启程序后生效。', parent = self.root)							
+
+		def _on_reset():
+			if not messagebox.askyesno('确认', '确定要恢复缺省设置吗? 所有自定义配置将被清除。', parent = dialog):
+				return
+			self._reset_settings()
+			dialog.destroy()
+			# 重建对话框以刷新显示为缺省值
+			self.on_version_clicked()
+			messagebox.showinfo('提示', '已恢复缺省设置, 重启程序后生效。', parent = self.root)
 
 		btn_frame = ttk.Frame(frame)
 		btn_frame.pack(fill = tk.X, pady = (15, 0))
+		ttk.Button(btn_frame, text = '恢复缺省设置', command = _on_reset).pack(side = tk.LEFT)
+		ttk.Button(btn_frame, text = '确定', command = _on_ok).pack(side = tk.RIGHT)
+		ttk.Button(btn_frame, text = '取消', command = dialog.destroy).pack(side = tk.RIGHT, padx = (0, 10))
+		# 居中显示在父窗口上
+		dialog.update_idletasks()
+		iX = self.root.winfo_x() + (self.root.winfo_width() - dialog.winfo_width()) // 2
+		iY = self.root.winfo_y() + (self.root.winfo_height() - dialog.winfo_height()) // 2
+		dialog.geometry(f'+{iX}+{iY}')
+
+	# 期货设置对话框: 左侧List列出DEFAULT_FUT_DICT中的期货, 选中后在右侧修改对应的IBKR合约和倍率;
+	# 列表中4个期货使用编辑值, DEFAULT_MULTIPLIER中其余键一律回退到缺省数值。
+	def _open_future_settings(self):
+		dialog = tk.Toplevel(self.root)
+		dialog.title('期货设置')
+		dialog.transient(self.root)
+		dialog.grab_set()
+		dialog.resizable(False, False)
+		frame = ttk.Frame(dialog, padding = 15)
+		frame.pack(fill = tk.BOTH, expand = True, side = tk.TOP)
+		# 以 DEFAULT_FUT_DICT 的 key 作为固定列表项, 顺序稳定
+		arSymbols = list(self.DEFAULT_FUT_DICT.keys())
+		# 当前编辑值(用副本, 取消时不污染 self)
+		dFutDict = dict(self.dFutDict)
+		# 倍率统一用字符串暂存原始输入, 确定时再转 int 校验
+		dMulStr = {k: str(v) for k, v in self.dMultiplier.items()}
+		# 左侧: 期货List
+		left_frame = ttk.LabelFrame(frame, text = '新浪期货', padding = 10)
+		left_frame.pack(side = tk.LEFT, fill = tk.Y)
+		listbox = tk.Listbox(left_frame, height = 6, width = 14, exportselection = False)
+		listbox.pack(fill = tk.Y)
+		for strSymbol in arSymbols:
+			listbox.insert(tk.END, strSymbol)
+		# 右侧: 编辑区
+		right_frame = ttk.LabelFrame(frame, text = '对应设置', padding = 10)
+		right_frame.pack(side = tk.LEFT, fill = tk.BOTH, expand = True, padx = (15, 0))
+		strFutVar = tk.StringVar()
+		strMulVar = tk.StringVar()
+		ttk.Label(right_frame, text = 'IBKR合约:').grid(row = 0, column = 0, sticky = 'w', pady = 2)
+		fut_entry = ttk.Entry(right_frame, textvariable = strFutVar, width = 24)
+		fut_entry.grid(row = 0, column = 1, sticky = 'w', padx = (10, 0), pady = 2)
+		ttk.Label(right_frame, text = '(如 1OZ202702)').grid(row = 0, column = 2, sticky = 'w', padx = (10, 0), pady = 2)
+		ttk.Label(right_frame, text = '倍率:').grid(row = 1, column = 0, sticky = 'w', pady = 2)
+		mul_entry = ttk.Entry(right_frame, textvariable = strMulVar, width = 10)
+		mul_entry.grid(row = 1, column = 1, sticky = 'w', padx = (10, 0), pady = 2)
+		ttk.Label(right_frame, text = '(正整数)').grid(row = 1, column = 2, sticky = 'w', padx = (10, 0), pady = 2)
+		# 当前选中的符号
+		strCurrent = [None]
+
+		# 把右侧编辑框的当前值先写回字典, 再加载新选中项
+		def _flush_current():
+			strSymbol = strCurrent[0]
+			if strSymbol is None:
+				return
+			dFutDict[strSymbol] = strFutVar.get().strip()
+			dMulStr[strSymbol] = strMulVar.get().strip()
+
+		# 选中某一项: 先把上一项写回, 再加载新项
+		def _on_select(evt = None):
+			arSel = listbox.curselection()
+			if not arSel:
+				return
+			_flush_current()
+			strSymbol = arSymbols[arSel[0]]
+			strCurrent[0] = strSymbol
+			strFutVar.set(dFutDict.get(strSymbol, ''))
+			strMulVar.set(dMulStr.get(strSymbol, ''))
+			fut_entry.focus_set()
+			fut_entry.selection_range(0, tk.END)
+
+		listbox.bind('<<ListboxSelect>>', _on_select)
+		# 默认选中第一项
+		listbox.selection_set(0)
+		_on_select()
+
+		def _on_ok():
+			# 先把当前编辑框内容写回
+			_flush_current()
+			# 校验: 每个期货都必须有合法合约和正整数倍率
+			dNewMultiplier = {}
+			for strSymbol in arSymbols:
+				strFut = dFutDict.get(strSymbol, '').strip()
+				if not strFut:
+					messagebox.showerror('错误', f'{strSymbol} 的IBKR合约不能为空。', parent = dialog)
+					return
+				if PalmmicroWrapper.MatchFutureSymbol(strFut) is None:
+					messagebox.showerror('错误', f'{strSymbol} 的IBKR合约代码形态不正确: "{strFut}", 应为 字母+6位数字(如 MCL202702) 或 数字+字母+6位数字(如 1OZ202702)。', parent = dialog)
+					return
+				strMul = dMulStr.get(strSymbol, '').strip()
+				try:
+					iVal = int(strMul)
+				except ValueError:
+					messagebox.showerror('错误', f'{strSymbol} 的倍率必须是整数: "{strMul}"。', parent = dialog)
+					return
+				if iVal <= 0:
+					messagebox.showerror('错误', f'{strSymbol} 的倍率必须为正整数: "{strMul}"。', parent = dialog)
+					return
+				dNewMultiplier[strSymbol] = iVal
+			# 列表中的4个期货用编辑值, 其余键一律回退到 DEFAULT_MULTIPLIER 的缺省数值
+			dNewFutDict = {strSymbol: dFutDict[strSymbol] for strSymbol in arSymbols}
+			for strKey, iVal in self.DEFAULT_MULTIPLIER.items():
+				if strKey not in dNewMultiplier:
+					dNewMultiplier[strKey] = iVal
+			# 安全兜底: 确保 default 一定存在
+			dNewMultiplier.setdefault('default', 1)
+			self._save_fut_dict(dNewFutDict)
+			self._save_multiplier(dNewMultiplier)
+			dialog.destroy()
+			bChanged = (self.dFutDict != dNewFutDict) or (self.dMultiplier != dNewMultiplier)
+			if bChanged:
+				self.dFutDict = dNewFutDict
+				self.dMultiplier = dNewMultiplier
+				messagebox.showinfo('提示', '期货设置已保存, 重启程序后生效。', parent = self.root)
+
+		# 按钮固定放在对话框底部
+		btn_frame = ttk.Frame(dialog, padding = (15, 0, 15, 15))
+		btn_frame.pack(fill = tk.X, side = tk.BOTTOM)
 		ttk.Button(btn_frame, text = '确定', command = _on_ok).pack(side = tk.RIGHT)
 		ttk.Button(btn_frame, text = '取消', command = dialog.destroy).pack(side = tk.RIGHT, padx = (0, 10))
 		# 居中显示在父窗口上
@@ -329,9 +413,9 @@ class PalmmicroApp:
 		header_frame.pack(fill = tk.X, pady = (0, 10))
 		title_label = ttk.Label(header_frame, text = '企业微信消息本地化部署软件', font = ('Arial', 12, 'bold'))
 		title_label.pack(side = tk.LEFT)
-		self.version_button = ttk.Button(header_frame, text = f"版本: {self.version}", command = self.on_version_clicked)
+		self.version_button = ttk.Button(header_frame, text = f'版本: {self.version}', command = self.on_version_clicked)
 		self.version_button.pack(side = tk.RIGHT)		
-		# 先创建状态栏（在Treeview之前）
+		# 先创建状态栏(在Treeview之前)
 		strStatus = self.strError if self.df is None else '请在通达信TQ策略管理器中查看更多状态信息'
 		self.status_label = ttk.Label(main_frame, text = strStatus, relief = tk.SUNKEN, anchor = tk.W)
 		self.status_label.pack(fill = tk.X, pady = (10, 0), side = tk.BOTTOM)
@@ -347,7 +431,7 @@ class PalmmicroApp:
 		# 添加滚动条
 		v_scrollbar = ttk.Scrollbar(tree_frame, orient = tk.VERTICAL)
 		h_scrollbar = ttk.Scrollbar(tree_frame, orient = tk.HORIZONTAL)
-		# 定义列 - 与print(DataFrame)一致，不重复显示索引
+		# 定义列 - 与print(DataFrame)一致, 不重复显示索引
 		# 索引列只显示一次：Symbol, Hedge, Type 作为前3列
 		#columns = ['Symbol', 'Hedge', 'Type', 'Time', 'Percent', 'SymbolSize', 'SymbolPrice', 'HedgeSize', 'HedgePrice', 'Note']
 		df_reset = self.df.reset_index()	# type: ignore
@@ -364,7 +448,7 @@ class PalmmicroApp:
 		# 配置滚动条
 		v_scrollbar.config(command = self.tree.yview)
 		h_scrollbar.config(command = self.tree.xview)
-		# 设置列标题和宽度，所有列左对齐
+		# 设置列标题和宽度, 所有列左对齐
 		for col, name, width in zip(columns, display_names, col_widths):
 			self.tree.heading(col, text = name, anchor = 'w')
 			self.tree.column(col, width = width, anchor = 'w', stretch = False)
@@ -385,7 +469,7 @@ class PalmmicroApp:
 		filtered_df = self.pdf.GetDisplayDataFrame()
 		for row_num, (index, row) in enumerate(filtered_df.iterrows()):			
 			item_id = self.tree.insert('', tk.END, values = (row.iloc[0], row.iloc[1], row.iloc[2], row.iloc[3], row.iloc[4], row.iloc[6], row.iloc[7], row.iloc[8], row.iloc[9], row.iloc[10]))
-			# 如果Percent为负数，设置该行为红色
+			# 如果Percent为负数, 设置该行为红色
 			if row.iloc[5]:
 				self.tree.tag_configure('red', foreground = 'red')
 				self.tree.item(item_id, tags = ('red',))
@@ -393,21 +477,22 @@ class PalmmicroApp:
 		if hasattr(self, 'status_label'):
 			filtered_count = len(filtered_df)
 			total_count = len(self.df)	# type: ignore
-			self.status_label.config(text = f"显示行数: {filtered_count} (共{total_count}行，过滤{total_count - filtered_count}行)")
+			self.status_label.config(text = f'显示行数: {filtered_count} (共{total_count}行, 过滤{total_count - filtered_count}行)')
 	
 	# 数据更新循环 - 每0.1秒更新一次
 	def update_data_loop(self):
 		while self.running:
+			self.grid.Run()
 			if self.update_data():
 				# 在主线程中刷新UI
 				self.root.after(0, self.refresh_treeview)
 				self.d.data = self.pdf.GetDataFrame()
 				self.d.update_settings(column_formats = self.d_column_formats)
+			IbkrStock.ClearQueues()	# 所有订单状态处理完成, 清理掉本程序外下的订单带来的消息。
 			time.sleep(0.1)
 
 	def update_data(self):
 		with PalmmicroStock._global_lock:
-			self.grid.Run()
 			bChanged = False
 			for stock in self.arTdxStock.values():	# type: ignore
 				for strType in stock.GetTypeList():
@@ -453,3 +538,212 @@ class PalmmicroApp:
 		if hasattr(self, 'tree'):
 			for item in self.tree.get_children():
 				self.tree.delete(item)
+
+	@staticmethod
+	def _debugSaveRegError(e, strItem):
+		TdxStock.TqDebug(f'保存{strItem}失败: {e}')
+	
+	# 从注册表读取窗口大小, 失败或没有记录时返回默认值。
+	def _load_geometry(self) -> str:
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				strGeometry, _ = winreg.QueryValueEx(key, 'Geometry')
+				# 简单校验格式, 防止脏数据导致 geometry 报错
+				iW, iH = strGeometry.lower().split('x')
+				if int(iW) > 100 and int(iH) > 100:
+					return strGeometry
+		except (FileNotFoundError, OSError, ValueError):
+			...
+		return self.DEFAULT_GEOMETRY
+
+	# 把当前窗口大小写入注册表
+	def _save_geometry(self):
+		try:
+			strGeometry = self.root.geometry()          # 形如 '1024x768+100+100'
+			strSize = strGeometry.split('+')[0]         # 只保留 '1024x768'
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				winreg.SetValueEx(key, 'Geometry', 0, winreg.REG_SZ, strSize)
+		except OSError as e:
+			self._debugSaveRegError(e, '窗口大小')
+
+	def _load_tdx_path(self) -> str:
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				strPath, _ = winreg.QueryValueEx(key, 'TdxPath')
+				if isinstance(strPath, str) and strPath.strip():
+					return strPath
+		except (FileNotFoundError, OSError, ValueError):
+			...
+		return self.DEFAULT_TDX_PATH
+
+	def _save_tdx_path(self, strPath: str):
+		try:
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				winreg.SetValueEx(key, 'TdxPath', 0, winreg.REG_SZ, strPath)
+		except OSError as e:
+			self._debugSaveRegError(e, '通达信路径')
+
+	def _load_tdx_path_history(self) -> List[str]:
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				strHistory, _ = winreg.QueryValueEx(key, 'TdxPathHistory')
+				if isinstance(strHistory, str) and strHistory.strip():
+					arHistory = [s for s in strHistory.split('|') if s.strip()]
+					return arHistory[:5]
+		except (FileNotFoundError, OSError, ValueError):
+			...
+		return []
+
+	def _save_tdx_path_history(self, strPath: str):
+		# 把新路径放到最前面, 去重, 最多保留5个
+		arHistory = [s for s in self._load_tdx_path_history() if s != strPath]
+		arHistory.insert(0, strPath)
+		arHistory = arHistory[:5]
+		try:
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				winreg.SetValueEx(key, 'TdxPathHistory', 0, winreg.REG_SZ, '|'.join(arHistory))
+		except OSError as e:
+			self._debugSaveRegError(e, '通达信路径历史')
+
+	def _load_render_mode(self) -> int:
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				iMode, _ = winreg.QueryValueEx(key, 'RenderMode')
+				if int(iMode) in (0, 1, 2):
+					return int(iMode)
+		except (FileNotFoundError, OSError, ValueError):
+			...
+		return self.DEFAULT_RENDER_MODE
+
+	def _save_render_mode(self, iMode: int):
+		try:
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				winreg.SetValueEx(key, 'RenderMode', 0, winreg.REG_DWORD, iMode)
+		except OSError as e:
+			self._debugSaveRegError(e, '汇总消息发送方式')
+
+	def _load_tws_port(self) -> int:
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				iPort, _ = winreg.QueryValueEx(key, 'TwsPort')
+				if 1 <= int(iPort) <= 65535:
+					return int(iPort)
+		except (FileNotFoundError, OSError, ValueError):
+			...
+		return self.DEFAULT_TWS_PORT
+
+	def _save_tws_port(self, iPort: int):
+		try:
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				winreg.SetValueEx(key, 'TwsPort', 0, winreg.REG_DWORD, iPort)
+		except OSError as e:
+			self._debugSaveRegError(e, 'TWS端口')
+
+	def _load_tws_id(self) -> int:
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				iId, _ = winreg.QueryValueEx(key, 'TwsId')
+				if int(iId) >= 0:
+					return int(iId)
+		except (FileNotFoundError, OSError, ValueError):
+			...
+		return self.DEFAULT_TWS_ID
+
+	def _save_tws_id(self, iId: int):
+		try:
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				winreg.SetValueEx(key, 'TwsId', 0, winreg.REG_DWORD, iId)
+		except OSError as e:
+			self._debugSaveRegError(e, 'TWS Client ID')
+
+	def _load_telegram(self) -> bool:
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				iValue, _ = winreg.QueryValueEx(key, 'Telegram')
+				return bool(int(iValue))
+		except (FileNotFoundError, OSError, ValueError):
+			...
+		return self.DEFAULT_TELEGRAM
+
+	def _save_telegram(self, bValue: bool):
+		try:
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				winreg.SetValueEx(key, 'Telegram', 0, winreg.REG_DWORD, int(bValue))
+		except OSError as e:
+			self._debugSaveRegError(e, '单独消息发送方式')
+
+	def _load_fut_dict(self) -> Dict[str, str]:
+		# 从注册表读取 'hf_CL=MCL202702;hf_ES=MES202703' 格式的字符串
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				strValue, _ = winreg.QueryValueEx(key, 'FutDict')
+				if isinstance(strValue, str) and strValue.strip():
+					dResult = {}
+					for strItem in strValue.split(';'):
+						if '=' in strItem:
+							strKey, strVal = strItem.split('=', 1)
+							strKey = strKey.strip()
+							strVal = strVal.strip()
+							if strKey and strVal:
+								dResult[strKey] = strVal
+					if dResult:
+						return dResult
+		except (FileNotFoundError, OSError, ValueError):
+			...
+		return dict(self.DEFAULT_FUT_DICT)
+
+	def _save_fut_dict(self, dFutDict: Dict[str, str]):
+		strValue = ';'.join(f'{k}={v}' for k, v in dFutDict.items())
+		try:
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				winreg.SetValueEx(key, 'FutDict', 0, winreg.REG_SZ, strValue)
+		except OSError as e:
+			self._debugSaveRegError(e, '期货合约映射')
+
+	def _load_multiplier(self) -> Dict[str, int]:
+		# 从注册表读取 'hf_CL=100;hf_ES=5;default=1' 格式的字符串
+		try:
+			with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				strValue, _ = winreg.QueryValueEx(key, 'Multiplier')
+				if isinstance(strValue, str) and strValue.strip():
+					dResult = {}
+					for strItem in strValue.split(';'):
+						if '=' in strItem:
+							strKey, strVal = strItem.split('=', 1)
+							strKey = strKey.strip()
+							strVal = strVal.strip()
+							if strKey and strVal:
+								try:
+									dResult[strKey] = int(strVal)
+								except ValueError:
+									continue
+					if dResult:
+						return dResult
+		except (FileNotFoundError, OSError, ValueError):
+			...
+		return dict(self.DEFAULT_MULTIPLIER)
+
+	def _save_multiplier(self, dMultiplier: Dict[str, int]):
+		strValue = ';'.join(f'{k}={v}' for k, v in dMultiplier.items())
+		try:
+			with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.REG_PATH) as key:
+				winreg.SetValueEx(key, 'Multiplier', 0, winreg.REG_SZ, strValue)
+		except OSError as e:
+			self._debugSaveRegError(e, '期货倍率映射')
+
+	# 恢复缺省设置: 删除注册表中 Palmmicro 配置键, 让所有 _load_* 回退到 DEFAULT_*
+	def _reset_settings(self):
+		try:
+			winreg.DeleteKey(winreg.HKEY_CURRENT_USER, self.REG_PATH)
+		except FileNotFoundError:
+			...	# 键本来就不存在, 无需处理
+		except OSError as e:
+			self._debugSaveRegError(e, '清除注册表配置')
+		# 同步内存中的配置为缺省值
+		self.strTdxPath = self.DEFAULT_TDX_PATH
+		self.iRenderMode = self.DEFAULT_RENDER_MODE
+		self.iTwsPort = self.DEFAULT_TWS_PORT
+		self.iTwsId = self.DEFAULT_TWS_ID
+		self.bTelegram = self.DEFAULT_TELEGRAM
+		self.dFutDict = dict(self.DEFAULT_FUT_DICT)
+		self.dMultiplier = dict(self.DEFAULT_MULTIPLIER)

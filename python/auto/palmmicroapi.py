@@ -15,6 +15,7 @@ def _get_floor_quantity(iQuantity: int) -> float:
 def _round_quantity(fQuantity: float) -> int:
 	return int((fQuantity + 49.9) / 100.0) * 100
 
+
 class TelegramAPI:
 	@staticmethod
 	def FetchData(strSymbols, strToken, strUrl = 'https://palmmicro.com/php/telegram.php', iChatId = 992671436, strFirstName = 'woody', strUserName = 'palmmicro'):
@@ -63,16 +64,10 @@ class TelegramAPI:
 		except requests.exceptions.RequestException as e:
 			print('SendMsg Error occurred:', e)
 
+
 class PalmmicroAPI(TelegramAPI):
-	# 定义并初始化字典静态变量 arMultiplier，使用 strSymbol 作为键（整数倍率）
-	arMultiplier: Dict[str, int] = {'hf_CL': 100,	# MCL:100, CL:1000
-									'hf_ES': 5,		# MES
-									'hf_GC': 10,	# MGC:10, GC:1000
-									'hf_NQ': 2,		# MNQ
-									'hf_SI': 5000,	# SI
-									'nf_AG0': 15,
-									'nf_M0': 10,
-									'default': 1}	# 默认倍率
+	# 定义并初始化字典静态变量 arMultiplier, 使用 strSymbol 作为键(整数倍率)
+	arMultiplier: Dict[str, int] = {}
 	DEFAULT_KEY_QUANTITY: int = 1000000
 	DEFAULT_HEDGE_QUANTITY: int = 10000
 
@@ -113,20 +108,20 @@ class PalmmicroAPI(TelegramAPI):
 
 	@classmethod
 	def get_multiplier(cls, strSymbol):
-		"""根据 strSymbol 获取倍率"""
+		# 根据 strSymbol 获取倍率
 		return cls.arMultiplier.get(strSymbol, cls.arMultiplier.get('default', 1))
 
 	@classmethod
 	def set_multiplier(cls, strSymbol, value):
-		"""设置指定 symbol 的倍率（确保为整数）"""
+		# 设置指定 symbol 的倍率(确保为整数)
 		if not isinstance(value, int):
 			try:
 				value = int(value)
 			except ValueError:
-				print(f"✗ 错误: {value} 无法转换为整数")
+				print(f'✗ 错误: {value} 无法转换为整数')
 				return False
 		cls.arMultiplier[strSymbol] = value
-		print(f"✓ 已设置倍率 {strSymbol}: {value} (整数)")
+		print(f'✓ 已设置倍率 {strSymbol}: {value} (整数)')
 		return True
 
 	@staticmethod
@@ -441,12 +436,13 @@ class PalmmicroAPI(TelegramAPI):
 						if strFutureSymbol is not None:
 							arList.append(strFutureSymbol)				# in [hf_ES, hf_NQ]
 					for strOtherSymbol in self.config.keys():
-						if strSymbol != strOtherSymbol and PalmmicroStock.IsSymbolA(strOtherSymbol) == False:
+						if strSymbol != strOtherSymbol and (not PalmmicroStock.IsSymbolA(strOtherSymbol)):
 							if strNextSymbol == self.GetNextSymbol(strOtherSymbol):
 								if strOtherSymbol != 'DRIP':
 									arList.append(strOtherSymbol)		# in [GUSH]
 				arMapping[strSymbol] = arList
 		return arMapping
+
 
 class PalmmicroDataFrame:
 	def __init__(self, api):
@@ -502,7 +498,7 @@ class PalmmicroDataFrame:
 		iSize = arQuantity[strSymbol]
 		if iSize > 0:
 			arSrcPrice = mkt_stock.GetSymbolPrice(strMktType)
-			if PalmmicroStock.IsLOF(strSymbol) == False and self.api.HasCNY(strSymbol):
+			if (not PalmmicroStock.IsLOF(strSymbol)) and self.api.HasCNY(strSymbol):
 				if usdcny_stock is not None:
 					arSrcPrice |= usdcny_stock.GetSymbolPrice()
 			fEst = self.api.EstNetValue(strSymbol, arSrcPrice)
@@ -584,56 +580,40 @@ class PalmmicroDataFrame:
 		返回Treeview显示用的DataFrame, 带三重索引的显示优化:
 		- Symbol 只在第一次出现时显示
 		- Hedge 在同一个 Symbol 下只在第一次出现时显示
-		- 保留 IsNegative 列用于红色标记（放在 Percent 后面）
+		- 保留 IsNegative 列用于红色标记(放在 Percent 后面)
 		- 过滤掉 SymbolSize == 0 的行
 		- 所有数值字段已格式化为显示字符串
 		"""
-
-		# 复制一份，避免修改原始数据
+		# 复制一份, 避免修改原始数据
 		display_df = self.df.copy()
-	
 		# 过滤掉 SymbolSize == 0 的行
 		display_df = display_df[display_df['SymbolSize'] != 0]
-	
 		# 记录原始 Percent 值用于判断是否为负数
 		display_df['IsNegative'] = display_df['Percent'] < 0
-	
 		# 格式化 Percent 为百分比字符串
-		display_df['Percent'] = display_df['Percent'].apply(lambda x: f"{x * 100.0:.2f}%")
-	
+		display_df['Percent'] = display_df['Percent'].apply(lambda x: f'{x * 100.0:.2f}%')
 		# 格式化 SymbolPrice 为三位小数
-		display_df['SymbolPrice'] = display_df['SymbolPrice'].apply(lambda x: f"{x:.3f}")
-	
+		display_df['SymbolPrice'] = display_df['SymbolPrice'].apply(lambda x: f'{x:.3f}')
 		# 格式化 HedgePrice 为两位小数
-		#display_df['HedgePrice'] = display_df['HedgePrice'].apply(lambda x: f"{x:.2f}")
-	
-		# 重置索引，将三重索引变为普通列
+		#display_df['HedgePrice'] = display_df['HedgePrice'].apply(lambda x: f'{x:.2f}')
+		# 重置索引, 将三重索引变为普通列
 		display_df = display_df.reset_index()
-	
 		display_df = display_df.rename(columns={'level_0': 'Symbol', 'level_1': 'Hedge', 'level_2': 'Type'})
-	
-		# 保存原始 Symbol 值用于 Hedge 分组判断（在转换之前）
+		# 保存原始 Symbol 值用于 Hedge 分组判断(在转换之前)
 		display_df['_orig_symbol'] = display_df['Symbol']
-	
 		display_df['Type'] = display_df['Type'].apply(PalmmicroStock.GetTypeDisplay)
 		display_df['Hedge'] = display_df['Hedge'].apply(PalmmicroWrapper.GetSymbolDisplay)
-	
 		# Symbol 只在第一次出现时显示
 		display_df['Symbol'] = display_df['Symbol'].mask(display_df['Symbol'].duplicated(),	'')
-
-		# Hedge 在同一个原始 Symbol 下，只显示不同的值
-		# 对每个原始 Symbol 分组，Hedge 重复的显示为空
+		# Hedge 在同一个原始 Symbol 下, 只显示不同的值
+		# 对每个原始 Symbol 分组, Hedge 重复的显示为空
 		display_df['Hedge'] = display_df.groupby('_orig_symbol')['Hedge'].transform(lambda x: x.where(~x.duplicated(), ''))
-	
 		# 删除辅助列
 		display_df = display_df.drop(columns=['_orig_symbol'])
-	
-		# 按指定顺序排列列，IsNegative 放在 Percent 后面
+		# 按指定顺序排列列, IsNegative 放在 Percent 后面
 		columns_order = ['Symbol', 'Hedge', 'Type', 'Time', 'Percent', 'IsNegative', 'SymbolSize', 'SymbolPrice', 'HedgeSize', 'HedgePrice', 'Note']
 		display_df = display_df[columns_order]
 		columns_order = ['代码', '对冲代码', '方向', '时间', '溢价', '折价', '数量', '价格', '对冲数量', '对冲价格', '补充内容']
 		display_df.columns = columns_order
-
 		# 返回包含指定列顺序的完整 DataFrame
 		return display_df
-	
