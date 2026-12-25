@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timezone, timedelta
 from typing import Any, Dict, List, Optional, Union
 
-from palmmicrostock import PalmmicroWrapper, PalmmicroStock
+from palmmicrostock import PalmmicroStock, PalmmicroWrapper
 
 def _get_floor_quantity(iQuantity: int) -> float:
     fQuantity = iQuantity / 100.0

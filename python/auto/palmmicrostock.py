@@ -406,6 +406,8 @@ class SinaStock(PalmmicroStock):
 class TdxStock(PalmmicroStock):
 	arStock = {}
 	tq = None
+	tqconst = None
+	my_account = None
 
 	def __init__(self, strName):
 		super().__init__(self.ConvertTdxSymbol(strName), strName)
@@ -465,12 +467,13 @@ class TdxStock(PalmmicroStock):
 	"""
 
 	@classmethod
-	def TqInit(cls, strPath: str = 'C:/new_tdx64/PYPlugins/user', strBlockCode: str = 'PLMM'):
+	def TqInit(cls, strPath: str = 'C:/new_tdx64/PYPlugins/user', strArbitrageBlock: str = 'PLMM'):
 		sys.path.append(strPath)
 		try:
-			from tqcenter import tq	# type: ignore
+			from tqcenter import tq, tqconst	# type: ignore
 			tq.initialize(__file__)
 			cls.tq = tq
+			cls.tqconst = tqconst
 		except ImportError:
 			print('⚠️ tqcenter 模块不存在, TQ 功能不可用')
 		except RuntimeError as e:
@@ -486,7 +489,7 @@ class TdxStock(PalmmicroStock):
 			return None
 		#match_stkinfo = tq.get_match_stkinfo('USDCNY')
 		#print(match_stkinfo)
-		block_stocks = tq.get_stock_list_in_sector(strBlockCode, 1)
+		block_stocks = tq.get_stock_list_in_sector(strArbitrageBlock, 1)
 		if len(block_stocks) > 0:
 			ar = []
 			for strName in block_stocks:
@@ -496,6 +499,11 @@ class TdxStock(PalmmicroStock):
 				ar.append(strName)
 			sub_hq = tq.subscribe_hq(ar, cls.TqCallback)
 			cls.TqDebug(sub_hq)
+		if 'test' in strPath:
+			cls.TqGetAccount()
+			cls.TqGetPosition()
+			cls.TqGetAsset()
+			cls.TqPlaceOrder()
 		return cls.arStock
 
 	@classmethod
@@ -507,9 +515,42 @@ class TdxStock(PalmmicroStock):
 		return False
 
 	@classmethod
+	def TqGetAccount(cls):
+		if cls.tq is not None:
+			# account 留空，自动使用当前登录账户
+			cls.my_account = cls.tq.stock_account()
+			print(f'资金账户句柄: {cls.my_account}')
+
+	@classmethod
+	def TqGetPosition(cls):
+		if cls.tq is not None:
+			# 查询持仓
+			positions = cls.tq.query_stock_positions(cls.my_account)
+			print("持仓信息:", positions)
+
+	@classmethod
+	def TqGetAsset(cls):
+		if cls.tq is not None:
+			# 查询资金
+			asset = cls.tq.query_stock_asset(cls.my_account)
+			print("资金信息:", asset)
+
+	@classmethod
+	def TqPlaceOrder(cls, strSymbol = '600104.SH', strType = 'SELL', fPrice = 9.96, iVolume = 100):
+		if cls.tq is not None and cls.tqconst is not None:
+			# 下单：notify=0
+			if strType == 'BUY':
+				order_type = cls.tqconst.STOCK_BUY
+			else:
+				order_type = cls.tqconst.STOCK_SELL
+			order_res = cls.tq.order_stock(cls.my_account, strSymbol, order_type, iVolume, cls.tqconst.PRICE_MY, fPrice, 0)
+			print(order_res)
+
+	@classmethod
 	def TqFree(cls):
 		if cls.tq is not None:
 			cls.tq.close()
+			cls.tq = None
 
 	@classmethod
 	def TqDebug(cls, strDebug: str) -> None:
@@ -545,28 +586,6 @@ class TdxStock(PalmmicroStock):
 		#cls._refresh_cache('QH')
 		"""
 
-"""
-from tqcenter import tq, tqconst
-
-# 1. 初始化（路径指向当前策略文件）
-tq.initialize(__file__)
-
-# 2. 获取资金账户句柄
-my_account = tq.stock_account(account="你的资金账号", account_type="STOCK")
-
-# 3. 下单：notify=0
-order_res = tq.order_stock(
-    account_id=my_account,
-    stock_code="600519.SH",
-    order_type=tqconst.STOCK_BUY,
-    order_volume=100,
-    price_type=tqconst.PRICE_MY,
-    price=1800.00,
-    notify=0,          # 尝试关闭手动确认
-)
-
-print(order_res)
-"""
 
 class PalmmicroWrapper(EWrapper):
 	arFutureDict = {}

@@ -1,6 +1,6 @@
 import queue
 
-from palmmicrostock import PalmmicroStock, IbkrStock
+from palmmicrostock import IbkrStock, PalmmicroStock 
 
 class GridTrading:
 	CURR_FUT = '202703'
@@ -11,10 +11,10 @@ class GridTrading:
 		self.arOrder = {}
 		self.spx_cal = {}
 		if self.bRunning:
-			self.arOrder['KWEB'] = self._getOrderArray([18.65, 19.75, 20.92, 21.67, 21.75, 21.86, 22.43, 23.95, 28.15, 30.40, 42.15], 200, 2, -1)
-			self.arOrder['TLT'] = self._getOrderArray([76.70, 78.95, 80.71, 80.98, 81.05, 82.46, 83.05, 87.79], 100, 1, -1)
-			self.arOrder['SPX'] = self._getOrderArray([5771.31, 6867.80, 7091.37, 7108.66, 7209.07, 7550.33, 8104.65, 8178.86])
-			self._adjustOrderArray('MES' + self.CURR_FUT, self.arOrder['SPX'], 1.0088, 3, 5)
+			self.arOrder['KWEB'] = self._getOrderArray([18.64, 19.74, 21.06, 21.83, 22.01, 22.15, 22.59, 23.94, 28.13, 30.39, 42.14], 200, 2, -1)
+			self.arOrder['TLT'] = self._getOrderArray([76.70, 78.74, 80.02, 80.51, 80.79, 82.28, 83.05, 87.79], 100, 1, -1)
+			self.arOrder['SPX'] = self._getOrderArray([5771.31, 6870.49, 7162.43, 7231.41, 7336.75, 7592.34, 8104.65, 8178.86])
+			self._adjustOrderArray('MES' + self.CURR_FUT, self.arOrder['SPX'], 1.0083, 2, 4)
 			self._adjustOrderArray('MES' + self.NEXT_FUT, self.arOrder['SPX'], 1.0194, -1, -1)
             
 	@staticmethod
